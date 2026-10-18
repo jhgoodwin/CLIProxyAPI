@@ -24,27 +24,15 @@ type metricTotal struct {
 	Archived                                       bool
 }
 
-func (t *metricTotal) add(m UsageMetric) {
-	t.Records++
-	if m.Failed {
-		t.Failed++
-	}
-	if m.Input == nil || m.Output == nil || m.CacheHit == nil || m.CacheMiss == nil || m.CacheCreation == nil {
-		t.UnknownUsage++
-	}
-	for _, pair := range []struct {
-		dst   *big.Int
-		count *int64
-	}{{&t.Input, m.Input}, {&t.Output, m.Output}, {&t.Hit, m.CacheHit}, {&t.Miss, m.CacheMiss}, {&t.Creation, m.CacheCreation}} {
-		if pair.count != nil {
-			pair.dst.Add(pair.dst, big.NewInt(*pair.count))
-		}
-	}
-	if m.EstimatedUSD == nil {
-		t.UnknownEstimate++
-	} else if v, err := usd(*m.EstimatedUSD); err == nil {
-		t.Estimate.Add(&t.Estimate, v)
-	}
+func (t *metricTotal) set(r *rollupRow) {
+	t.Records, t.Failed, t.UnknownUsage, t.UnknownEstimate = int(r.Records), int(r.Failed), int(r.UnknownUsage), int(r.UnknownEstimate)
+	t.Input.SetInt64(r.Input)
+	t.Output.SetInt64(r.Output)
+	t.Hit.SetInt64(r.Hit)
+	t.Miss.SetInt64(r.Miss)
+	t.Creation.SetInt64(r.Creation)
+	t.Estimate.Set(&r.Estimate)
+	t.Tariff.Set(&r.Tariff)
 }
 
 type dashboardData struct {
@@ -53,17 +41,17 @@ type dashboardData struct {
 	Users, Keys, Providers, Models, Days []*metricTotal
 }
 
-func dashboardSummary(l *Ledger) dashboardData {
+// dashboardSummary reads the checkpointed rollups; labels, archive flags and
+// users without usage are joined from current state at render time.
+func dashboardSummary(l *Ledger) (dashboardData, error) {
 	d := dashboardData{Generated: time.Now().UTC().Format(time.RFC3339)}
 	total := &metricTotal{Name: "All usage"}
-	groups := make([]map[string]*metricTotal, 5)
+	groups := make([]map[string]*metricTotal, len(rollupDims))
 	for i := range groups {
 		groups[i] = map[string]*metricTotal{}
 	}
 	group := func(i int, name string) *metricTotal {
-		if name == "" {
-			name = "unknown"
-		}
+		name = rollupName(name)
 		t := groups[i][name]
 		if t == nil {
 			t = &metricTotal{Name: name}
@@ -71,29 +59,23 @@ func dashboardSummary(l *Ledger) dashboardData {
 		}
 		return t
 	}
-	for _, m := range l.Metrics {
-		total.add(m)
-		day := "unknown"
-		if !m.RequestedAt.IsZero() {
-			day = m.RequestedAt.UTC().Format("2006-01-02")
-		}
-		for i, name := range []string{m.User, m.KeyHash, m.Provider, m.Model, day} {
-			group(i, name).add(m)
-		}
-		group(1, m.KeyHash).Archived = l.Keys[m.KeyHash].Revoked
+	rollups, err := l.rollups()
+	if err != nil {
+		return d, err
 	}
-	// Tariffs are immutable admission charges, once per attempt rather than per usage event.
-	for _, debit := range l.Debits {
-		amount, err := usd(debit.AmountUSD)
-		if err != nil {
+	for key, r := range rollups {
+		if key[0] == dimTotal {
+			total.set(r)
 			continue
 		}
-		total.Tariff.Add(&total.Tariff, amount)
-		for i, name := range []string{debit.User, debit.KeyHash, debit.Provider, debit.Model} {
-			t := group(i, name)
-			t.Tariff.Add(&t.Tariff, amount)
+		for i, dim := range rollupDims {
+			if dim == key[0] {
+				group(i, key[1]).set(r)
+			}
 		}
-		group(1, debit.KeyHash).Archived = l.Keys[debit.KeyHash].Revoked
+	}
+	for name, t := range groups[1] {
+		t.Archived = l.Keys[name].Revoked
 	}
 	for hash, key := range l.Keys {
 		t := group(1, hash)
@@ -111,7 +93,7 @@ func dashboardSummary(l *Ledger) dashboardData {
 		sort.Slice(*target, func(a, b int) bool { return (*target)[a].Name < (*target)[b].Name })
 	}
 	d.Totals = []*metricTotal{total}
-	return d
+	return d, nil
 }
 
 const dashboardTemplate = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tenant usage and costs</title><style>body{font:15px system-ui;margin:2rem;color:#19212b;background:#fafafa}table{border-collapse:collapse;width:100%;margin-bottom:2rem}th,td{text-align:left;padding:.6rem;border:1px solid #ddd;overflow-wrap:anywhere}th{background:#e8edf3}h1{font-size:1.8rem}.scroll{overflow:auto}small{color:#465261}</style><h1>Tenant usage and costs</h1><p>Generated {{.Generated}}. Offline administrator report; protect this file as tenant data.</p><p>API-equivalent USD estimates are not provider invoices. Subscription estimates do not represent subscription charges. Internal policy tariffs are admission charges. Billed USD is unknown. Token totals sum classified records; unknown records are counted separately. Cache miss means uncached input; cache creation is separate.</p>{{define "table"}}<div class="scroll"><table><thead><tr><th>Group</th><th>Archived key</th><th>Records</th><th>Failed</th><th>Input</th><th>Output</th><th>Cache hit</th><th>Cache miss</th><th>Cache creation</th><th>Unknown usage</th><th>Estimated API USD (known records)</th><th>Unknown estimate</th><th>Internal tariff USD</th></tr></thead><tbody>{{range .}}<tr><td>{{.Name}}{{if .Label}}<br><small>{{.Label}}</small>{{end}}</td><td>{{.Archived}}</td><td>{{.Records}}</td><td>{{.Failed}}</td><td>{{intText .Input}}</td><td>{{intText .Output}}</td><td>{{intText .Hit}}</td><td>{{intText .Miss}}</td><td>{{intText .Creation}}</td><td>{{.UnknownUsage}}</td><td>{{usdText .Estimate}}</td><td>{{.UnknownEstimate}}</td><td>{{usdText .Tariff}}</td></tr>{{end}}</tbody></table></div>{{end}}<h2>Totals</h2>{{template "table" .Totals}}<h2>By user</h2>{{template "table" .Users}}<h2>By key (SHA-256 identifier)</h2>{{template "table" .Keys}}<h2>By provider</h2>{{template "table" .Providers}}<h2>By model</h2>{{template "table" .Models}}<h2>By UTC day (usage records)</h2>{{template "table" .Days}}</html>`
@@ -121,20 +103,44 @@ func renderDashboard(w io.Writer, l *Ledger) error {
 	if err != nil {
 		return err
 	}
-	return t.Execute(w, dashboardSummary(l))
+	data, err := dashboardSummary(l)
+	if err != nil {
+		return err
+	}
+	return t.Execute(w, data)
 }
 
+// exportMetrics streams every usage record in metricRows order.
 func exportMetrics(w io.Writer, l *Ledger, format string) error {
 	type exportRow struct {
 		UsageMetric
 		KeyLabel string `json:"key_label"`
 	}
-	rows := make([]exportRow, 0, len(l.Metrics))
-	for _, m := range metricRows(l) {
-		rows = append(rows, exportRow{UsageMetric: m, KeyLabel: l.Keys[m.KeyHash].Label})
-	}
 	if format == "json" {
-		return json.NewEncoder(w).Encode(rows)
+		// Stream a JSON array without materializing all rows.
+		if _, err := io.WriteString(w, "["); err != nil {
+			return err
+		}
+		first := true
+		err := l.eachUsage(func(m UsageMetric) error {
+			b, err := json.Marshal(exportRow{UsageMetric: m, KeyLabel: l.Keys[m.KeyHash].Label})
+			if err != nil {
+				return err
+			}
+			if !first {
+				if _, err = io.WriteString(w, ","); err != nil {
+					return err
+				}
+			}
+			first = false
+			_, err = w.Write(b)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, "]\n")
+		return err
 	}
 	if format != "csv" {
 		return fmt.Errorf("format must be json or csv")
@@ -155,17 +161,18 @@ func exportMetrics(w io.Writer, l *Ledger, format string) error {
 		}
 		return *s
 	}
-	for _, m := range rows {
-		// Prevent spreadsheet formula execution in administrator-controlled labels.
-		cell := func(s string) string {
-			if len(s) > 0 && (s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n') {
-				return "'" + s
-			}
-			return s
+	// Prevent spreadsheet formula execution in administrator-controlled labels.
+	cell := func(s string) string {
+		if len(s) > 0 && (s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n') {
+			return "'" + s
 		}
-		if err := c.Write([]string{cell(m.AttemptID), cell(m.RecordID), cell(m.User), m.KeyHash, cell(m.Provider), cell(m.Model), m.RequestedAt.Format(time.RFC3339), strconv.FormatBool(m.Failed), m.Quality, num(m.Input), num(m.Output), num(m.CacheHit), num(m.CacheMiss), num(m.CacheCreation), num(m.Reasoning), str(m.EstimatedUSD), str(m.BilledUSD), m.PriceSource, cell(m.KeyLabel)}); err != nil {
-			return err
-		}
+		return s
+	}
+	err := l.eachUsage(func(m UsageMetric) error {
+		return c.Write([]string{cell(m.AttemptID), cell(m.RecordID), cell(m.User), m.KeyHash, cell(m.Provider), cell(m.Model), m.RequestedAt.Format(time.RFC3339), strconv.FormatBool(m.Failed), m.Quality, num(m.Input), num(m.Output), num(m.CacheHit), num(m.CacheMiss), num(m.CacheCreation), num(m.Reasoning), str(m.EstimatedUSD), str(m.BilledUSD), m.PriceSource, cell(l.Keys[m.KeyHash].Label)})
+	})
+	if err != nil {
+		return err
 	}
 	c.Flush()
 	return c.Error()

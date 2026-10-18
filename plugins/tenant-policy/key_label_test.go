@@ -78,19 +78,13 @@ func TestKeyLabelsCLIAndLegacyLedger(t *testing.T) {
 	check("updated", true)
 	keyCLIOutput(t, path, "key-label", hash, "")
 	check("", true)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := ledgerDump(t, path)
 	for _, args := range [][]string{{"key-label", "missing", "note"}, {"key-label", hash}, {"key-create"}, {"key-create", "u", "label", "extra"}, {"key-create", "missing", "label"}} {
 		if err := runCLI(append([]string{"--state", path}, args...)); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	after := ledgerDump(t, path)
 	if !bytes.Equal(before, after) {
 		t.Fatal("invalid command changed ledger")
 	}
@@ -101,7 +95,7 @@ func TestKeyLabelsReportsKeepStableAttribution(t *testing.T) {
 	d, r := metricFixture()
 	label := `<script>alert("note")</script>`
 	l.Keys[d.KeyHash] = Key{User: d.User, Label: label, Revoked: true}
-	l.Debits[r.AttemptID] = d
+	l.putAttempt(r.AttemptID, d)
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +143,7 @@ func TestKeyLabelsReportsKeepStableAttribution(t *testing.T) {
 		if index < 0 || csvRows[1][index] != want {
 			t.Fatalf("CSV=%v", csvRows)
 		}
-		summary := dashboardSummary(l)
+		summary := testSummary(t, l)
 		if len(summary.Keys) != 1 || summary.Keys[0].Name != d.KeyHash || summary.Keys[0].Label != label || !summary.Keys[0].Archived || summary.Totals[0].Records != 1 {
 			t.Fatal("label changed aggregation or archive metadata")
 		}

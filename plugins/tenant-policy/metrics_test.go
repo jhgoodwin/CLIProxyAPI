@@ -22,7 +22,7 @@ func TestMetricsCacheBucketsAndExactEstimate(t *testing.T) {
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
-	m := metricRows(l)[0]
+	m := testMetricRows(t, l)[0]
 	if *m.Input != 100 || *m.Output != 20 || *m.CacheHit != 30 || *m.CacheMiss != 60 || *m.CacheCreation != 10 || *m.Reasoning != 5 {
 		t.Fatalf("overlapping buckets: %+v", m)
 	}
@@ -32,7 +32,7 @@ func TestMetricsCacheBucketsAndExactEstimate(t *testing.T) {
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Metrics) != 1 {
+	if len(testMetricRows(t, l)) != 1 {
 		t.Fatal("replay counted twice")
 	}
 	r.RequestID = "retry"
@@ -40,7 +40,7 @@ func TestMetricsCacheBucketsAndExactEstimate(t *testing.T) {
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Metrics) != 2 {
+	if len(testMetricRows(t, l)) != 2 {
 		t.Fatal("distinct failed execution lost")
 	}
 }
@@ -53,7 +53,7 @@ func TestMetricsUnknownUsageAndMissingCachePrices(t *testing.T) {
 		if err := recordUsage(l, r, d); err != nil {
 			t.Fatal(err)
 		}
-		m := metricRows(l)[0]
+		m := testMetricRows(t, l)[0]
 		if m.Input != nil || m.Output != nil || m.CacheMiss != nil || m.EstimatedUSD != nil || m.BilledUSD != nil {
 			t.Fatalf("invented known zero: %+v", m)
 		}
@@ -64,7 +64,7 @@ func TestMetricsUnknownUsageAndMissingCachePrices(t *testing.T) {
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
-	if metricRows(l)[0].EstimatedUSD != nil {
+	if testMetricRows(t, l)[0].EstimatedUSD != nil {
 		t.Fatal("invented cache price")
 	}
 	r.RequestID = "mismatch"
@@ -72,7 +72,7 @@ func TestMetricsUnknownUsageAndMissingCachePrices(t *testing.T) {
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range metricRows(l) {
+	for _, m := range testMetricRows(t, l) {
 		if m.RecordID == "mismatch" && (m.EstimatedUSD != nil || m.Input == nil || *m.Input != 100) {
 			t.Fatal("mismatch priced or reported counters lost")
 		}
@@ -86,7 +86,7 @@ func TestMetricsPartialAndUnsupportedPrices(t *testing.T) {
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
-	m := metricRows(l)[0]
+	m := testMetricRows(t, l)[0]
 	if m.Input == nil || *m.Input != 10 || m.CacheHit == nil || *m.CacheHit != 4 || m.CacheMiss == nil || *m.CacheMiss != 6 || m.Output != nil || m.EstimatedUSD != nil || m.Unclassified == nil || *m.Unclassified != 5 {
 		t.Fatalf("partial=%+v", m)
 	}
@@ -112,7 +112,7 @@ func TestMetricsPartialAndUnsupportedPrices(t *testing.T) {
 		if err := recordUsage(l, r, d); err != nil {
 			t.Fatal(err)
 		}
-		if metricRows(l)[0].EstimatedUSD != nil {
+		if testMetricRows(t, l)[0].EstimatedUSD != nil {
 			t.Fatal("unsupported price claimed")
 		}
 	}
@@ -140,7 +140,7 @@ func TestMetricsRevokedAttributionAndReplayPersist(t *testing.T) {
 		}
 	}
 	if err := withLedger(path, false, func(l *Ledger) error {
-		rows := metricRows(l)
+		rows := testMetricRows(t, l)
 		if len(rows) != 1 || rows[0].KeyHash != KeyHash("test-secret") || rows[0].User != "u" {
 			t.Fatalf("lost attribution %+v", rows)
 		}

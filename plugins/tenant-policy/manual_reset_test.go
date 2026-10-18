@@ -151,10 +151,10 @@ func TestResetQuotaRenewingUsesLatestSeedAndPreservesAccounting(t *testing.T) {
 	}
 	l.Users["alice"] = User{LimitUSD: "20", SpentUSD: "3.5"}
 	l.Keys["key-hash"] = Key{User: "alice", Revoked: false}
-	l.Debits["debit-1"] = Debit{User: "alice", AmountUSD: "1.25", Provider: "codex"}
-	l.Metrics["metric-1"] = UsageMetric{RecordID: "metric-1", User: "alice", Provider: "codex"}
+	l.putAttempt("debit-1", Debit{User: "alice", AmountUSD: "1.25", Provider: "codex"})
+	l.putUsage(UsageMetric{AttemptID: "debit-1", RecordID: "metric-1", User: "alice", Provider: "codex"})
 	usersBefore, keysBefore := cloneLedger(l).Users, cloneLedger(l).Keys
-	debitsBefore, metricsBefore := cloneLedger(l).Debits, cloneLedger(l).Metrics
+	historyBefore := cloneLedger(l).stage
 
 	if err := resetQuota(l, []string{"renewing", "codex", "manual early reset", "main"}); err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestResetQuotaRenewingUsesLatestSeedAndPreservesAccounting(t *testing.T) {
 	if a.ObservedAt != now || a.PendingUser != "" || w.Remaining != 80 || w.Capacity != 100 || w.ResetAt != resetAt || len(w.Users) != 0 {
 		t.Fatalf("latest renewing observation was not retained as reset baseline: account=%#v window=%#v", a, w)
 	}
-	if !reflect.DeepEqual(l.Users, usersBefore) || !reflect.DeepEqual(l.Keys, keysBefore) || !reflect.DeepEqual(l.Debits, debitsBefore) || !reflect.DeepEqual(l.Metrics, metricsBefore) {
+	if !reflect.DeepEqual(l.Users, usersBefore) || !reflect.DeepEqual(l.Keys, keysBefore) || !reflect.DeepEqual(l.stage, historyBefore) {
 		t.Fatal("quota reset modified USD accounting, keys, debits, or metrics")
 	}
 }

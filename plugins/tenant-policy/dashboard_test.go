@@ -16,7 +16,7 @@ func TestDashboardEscapingAndArchiveTotals(t *testing.T) {
 	d, r := metricFixture()
 	d.User = `<script>alert("owned")</script>`
 	l.Keys[d.KeyHash] = Key{User: d.User, Revoked: true}
-	l.Debits[r.AttemptID] = d
+	l.putAttempt(r.AttemptID, d)
 	if err := recordUsage(l, r, d); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestDashboardEscapingAndArchiveTotals(t *testing.T) {
 	if strings.Contains(out.String(), "<script>") || !strings.Contains(out.String(), "&lt;script&gt;") || !strings.Contains(out.String(), "0.133") || !strings.Contains(out.String(), "Billed USD is unknown") {
 		t.Fatalf("unsafe/missing dashboard %s", out.String())
 	}
-	summary := dashboardSummary(l)
+	summary := testSummary(t, l)
 	if len(summary.Keys) != 1 || !summary.Keys[0].Archived || summary.Totals[0].Records != 1 {
 		t.Fatalf("summary=%+v", summary)
 	}

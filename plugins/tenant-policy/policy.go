@@ -487,7 +487,7 @@ func interceptRequest(method string, raw []byte) ([]byte, error) {
 				rates.Unsupported = true
 				rates.Source += " (media or non-generation cost unknown)"
 			}
-			l.Debits[r.AttemptID] = Debit{IdentityOnly: true, User: id, KeyHash: strings.TrimPrefix(r.Principal, "tenant-policy:"), EstimateRates: rates, Provider: m.Provider, Model: m.UpstreamModel, AmountUSD: "0", Settled: true}
+			l.putAttempt(r.AttemptID, Debit{IdentityOnly: true, User: id, KeyHash: strings.TrimPrefix(r.Principal, "tenant-policy:"), EstimateRates: rates, Provider: m.Provider, Model: m.UpstreamModel, AmountUSD: "0", Settled: true})
 			return nil
 		}
 		if err := refreshPoolFacts(l, c.Pools, r, m.Pool, u, m.QuotaResource); err != nil {
@@ -537,7 +537,11 @@ func validateAttempt(l *Ledger, r pluginapi.RequestInterceptRequest, m modelPoli
 	if r.AttemptID == "" {
 		return errors.New("missing trusted execution attempt ID")
 	}
-	if _, exists := l.Debits[r.AttemptID]; exists {
+	exists, err := l.hasAttempt(r.AttemptID)
+	if err != nil {
+		return err
+	}
+	if exists {
 		return errors.New("duplicate execution attempt")
 	}
 	return nil
@@ -581,7 +585,7 @@ func evaluateAdmission(facts *Ledger, pools PoolConfig, r pluginapi.RequestInter
 		debit.OutputUSD = m.OutputUSD
 		debit.Events = map[string]bool{}
 	}
-	next.Debits[r.AttemptID] = debit
+	next.putAttempt(r.AttemptID, debit)
 	return admissionResult{Next: next}, nil
 }
 
@@ -596,9 +600,9 @@ func settle(r pluginapi.UsageRecord) error {
 		return errors.New("invalid usage counters")
 	}
 	return withLedger(configSnapshot().State, true, func(l *Ledger) error {
-		debit, ok := l.Debits[r.AttemptID]
-		if !ok {
-			return nil
+		debit, ok, err := l.attempt(r.AttemptID)
+		if err != nil || !ok {
+			return err
 		}
 		if err := recordUsage(l, r, debit); err != nil {
 			return err
@@ -661,7 +665,7 @@ func settle(r pluginapi.UsageRecord) error {
 			debit.Events = map[string]bool{}
 		}
 		debit.Events[r.RequestID] = true
-		l.Debits[r.AttemptID] = debit
+		l.putAttempt(r.AttemptID, debit)
 		return nil
 	})
 }

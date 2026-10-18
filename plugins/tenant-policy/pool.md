@@ -36,8 +36,8 @@ host's stable credential IDs. A zero default capacity requires explicit override
 for every enabled account; an unknown account then fails admission.
 
 ```sh
-tenant-policy --state /absolute/private/ledger.json user-set alice 0 codex
-tenant-policy --state /absolute/private/ledger.json user-share alice codex 80
+tenant-policy --state /absolute/private/ledger.db user-set alice 0 codex
+tenant-policy --state /absolute/private/ledger.db user-share alice codex 80
 ```
 
 `pool_only: true` requires a configured pool and bypasses USD pricing for that
@@ -109,7 +109,7 @@ real observation time; import all currently active windows. For example, replace
 these variables with the observed values, rather than invented capacity:
 
 ```sh
-tenant-policy --state /absolute/private/ledger.json quota-observe codex "$AUTH_ID" "$OBSERVED_AT_RFC3339" "$OBSERVED_HEADERS_JSON"
+tenant-policy --state /absolute/private/ledger.db quota-observe codex "$AUTH_ID" "$OBSERVED_AT_RFC3339" "$OBSERVED_HEADERS_JSON"
 ```
 
 Seeds are administrator-supplied trusted evidence, not automatic provider probes.
@@ -153,14 +153,14 @@ current credentials API or administrator credential inventory. Use `id`, not
 `auth_index`. Names cannot be rebound to another provider or credential.
 
 ```sh
-tenant-policy --state /absolute/private/ledger.json account-set codex_sub_1 codex "$ACTUAL_AUTH_ID_1"
-tenant-policy --state /absolute/private/ledger.json account-set codex_sub_2 codex "$ACTUAL_AUTH_ID_2"
-tenant-policy --state /absolute/private/ledger.json user-set owner 0 codex
-tenant-policy --state /absolute/private/ledger.json user-set friend 0 codex
-tenant-policy --state /absolute/private/ledger.json user-share owner codex_shared 100
-tenant-policy --state /absolute/private/ledger.json user-share friend codex_shared 50
-tenant-policy --state /absolute/private/ledger.json user-credit-share owner codex_shared 100
-tenant-policy --state /absolute/private/ledger.json user-credit-share friend codex_shared 50
+tenant-policy --state /absolute/private/ledger.db account-set codex_sub_1 codex "$ACTUAL_AUTH_ID_1"
+tenant-policy --state /absolute/private/ledger.db account-set codex_sub_2 codex "$ACTUAL_AUTH_ID_2"
+tenant-policy --state /absolute/private/ledger.db user-set owner 0 codex
+tenant-policy --state /absolute/private/ledger.db user-set friend 0 codex
+tenant-policy --state /absolute/private/ledger.db user-share owner codex_shared 100
+tenant-policy --state /absolute/private/ledger.db user-share friend codex_shared 50
+tenant-policy --state /absolute/private/ledger.db user-credit-share owner codex_shared 100
+tenant-policy --state /absolute/private/ledger.db user-credit-share friend codex_shared 50
 ```
 
 ```yaml
@@ -233,15 +233,15 @@ or dollars.
 Import an actual native balance to bootstrap a credits-only account:
 
 ```sh
-tenant-policy --state /absolute/private/ledger.json credits-observe codex "$ACTUAL_AUTH_ID_1" "$OBSERVED_AT_RFC3339" 62500
+tenant-policy --state /absolute/private/ledger.db credits-observe codex "$ACTUAL_AUTH_ID_1" "$OBSERVED_AT_RFC3339" 62500
 ```
 
 Promotional early renewals/free resets are operator actions. First obtain a
 current actual observation, then reset the provider's attribution baseline:
 
 ```sh
-tenant-policy --state /absolute/private/ledger.json quota-reset renewing codex_shared "provider promotional reset" codex_sub_1
-tenant-policy --state /absolute/private/ledger.json quota-reset credits codex_shared "start fresh from actual remaining credits" codex_sub_1
+tenant-policy --state /absolute/private/ledger.db quota-reset renewing codex_shared "provider promotional reset" codex_sub_1
+tenant-policy --state /absolute/private/ledger.db quota-reset credits codex_shared "start fresh from actual remaining credits" codex_sub_1
 ```
 
 Use a named pool to reset only its currently selected accounts; pool definitions

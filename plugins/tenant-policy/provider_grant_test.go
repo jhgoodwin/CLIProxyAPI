@@ -103,7 +103,7 @@ func TestWildcardProviderGrantPreservesQuotaBudget(t *testing.T) {
 		t.Fatalf("wildcard bypassed zero quota budget: %#v", result)
 	}
 	if err := withLedger(path, false, func(l *Ledger) error {
-		if len(l.Debits) != 0 || l.Users["u"].SpentUSD != "0" {
+		if len(testAttempts(t, l)) != 0 || l.Users["u"].SpentUSD != "0" {
 			t.Fatal("denied quota request changed spending")
 		}
 		return nil

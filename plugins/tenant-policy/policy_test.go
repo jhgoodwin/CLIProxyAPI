@@ -24,10 +24,7 @@ func policyFixture(t *testing.T) (string, pluginapi.RequestInterceptRequest) {
 	l := emptyLedger()
 	l.Users["u"] = User{Providers: []string{"p"}, LimitUSD: "0.3", SpentUSD: "0"}
 	l.Keys[hash] = Key{User: "u"}
-	b, _ := json.Marshal(l)
-	if err := os.WriteFile(path, b, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestLedger(t, path, l)
 	configState.Lock()
 	configState.cfg = policyConfig{State: path, Models: map[string]modelPolicy{"alias": {Provider: "p", UpstreamModel: "m", InputUSD: "0.001", OutputUSD: "0.002", charge: "0.1"}}}
 	configState.Unlock()
@@ -110,7 +107,7 @@ func TestPolicyConcurrentReservationsAndUsageDedup(t *testing.T) {
 	}
 	var attempt string
 	if err := withLedger(path, false, func(l *Ledger) error {
-		for id := range l.Debits {
+		for id := range testAttempts(t, l) {
 			attempt = id
 			break
 		}
@@ -129,7 +126,7 @@ func TestPolicyConcurrentReservationsAndUsageDedup(t *testing.T) {
 		if l.Users["u"].SpentUSD != "0.3" {
 			t.Fatal("released conservative reserve")
 		}
-		if l.Debits[attempt].ActualUSD != "0.003" {
+		if testAttempts(t, l)[attempt].ActualUSD != "0.003" {
 			t.Fatal("incorrect actual usage")
 		}
 		return nil

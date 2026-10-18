@@ -132,10 +132,7 @@ func TestConfigureValidationKeepsActiveSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := configureFixture(t)
 			before := configSnapshot()
-			ledgerBefore, err := os.ReadFile(c.State)
-			if err != nil {
-				t.Fatal(err)
-			}
+			ledgerBefore := ledgerDump(t, c.State)
 			path := c.State
 			// A second valid model must never be published on a failed compilation.
 			valid := c.Models["alias"]
@@ -148,9 +145,8 @@ func TestConfigureValidationKeepsActiveSnapshot(t *testing.T) {
 			if !reflect.DeepEqual(configSnapshot(), before) {
 				t.Fatal("failed configuration changed active snapshot")
 			}
-			ledgerAfter, err := os.ReadFile(path)
-			if err != nil || string(ledgerAfter) != string(ledgerBefore) {
-				t.Fatalf("failed configuration changed ledger: %v", err)
+			if ledgerAfter := ledgerDump(t, path); string(ledgerAfter) != string(ledgerBefore) {
+				t.Fatal("failed configuration changed ledger")
 			}
 		})
 	}
@@ -174,39 +170,22 @@ func TestConfigureDecodeFailureKeepsActiveSnapshot(t *testing.T) {
 }
 
 func TestConfigurePersistenceFailureKeepsActiveSnapshot(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory write permissions")
-	}
 	c := configureFixture(t)
 	before := configSnapshot()
-	ledgerBefore, err := os.ReadFile(c.State)
-	if err != nil {
-		t.Fatal(err)
+	ledgerBefore := ledgerDump(t, c.State)
+	// The snapshot rows are written, then the commit fails and must roll back.
+	injected := errors.New("injected commit failure")
+	beforeLedgerCommit = func() error { return injected }
+	t.Cleanup(func() { beforeLedgerCommit = nil })
+	if err := configure(configureRequest(t, c)); !errors.Is(err, injected) {
+		t.Fatalf("expected ledger commit failure, got %v", err)
 	}
-	// Reading/locking the existing ledger succeeds; creating its replacement fails.
-	if err := withLedger(c.State, false, func(*Ledger) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Dir(c.State)
-	if err := os.Chmod(dir, 0500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chmod(dir, 0700); err != nil {
-			t.Error(err)
-		}
-	})
-	err = configure(configureRequest(t, c))
-	var pathErr *os.PathError
-	if !errors.As(err, &pathErr) || !strings.Contains(pathErr.Path, ".tenant-ledger-") {
-		t.Fatalf("expected ledger replacement failure, got %v", err)
-	}
+	beforeLedgerCommit = nil
 	if !reflect.DeepEqual(configSnapshot(), before) {
 		t.Fatal("persistence failure changed active snapshot")
 	}
-	ledgerAfter, err := os.ReadFile(c.State)
-	if err != nil || string(ledgerAfter) != string(ledgerBefore) {
-		t.Fatalf("persistence failure changed ledger: %v", err)
+	if ledgerAfter := ledgerDump(t, c.State); string(ledgerAfter) != string(ledgerBefore) {
+		t.Fatal("persistence failure changed ledger")
 	}
 }
 

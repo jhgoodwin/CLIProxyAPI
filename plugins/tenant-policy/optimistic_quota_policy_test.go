@@ -64,7 +64,7 @@ func TestOptimisticQuotaRejectedFactsSurviveLedgerReload(t *testing.T) {
 				if w.Remaining != 500000 || w.Users["u"] != 500000 {
 					t.Fatalf("rejection lost facts: %#v", w)
 				}
-				if _, ok := l.Debits["denied-attempt"]; ok {
+				if _, ok := testAttempt(t, l, "denied-attempt"); ok {
 					t.Fatal("rejected attempt debited")
 				}
 				if len(w.Attempts) != 0 {
@@ -118,7 +118,7 @@ func TestOptimisticCreditsExhaustedFlagDurableThroughAdmission(t *testing.T) {
 		if l.CreditPools["codex"].Accounts["account"].Remaining != "0" {
 			t.Fatal("zero not persisted")
 		}
-		if _, ok := l.Debits["rejected"]; ok {
+		if _, ok := testAttempt(t, l, "rejected"); ok {
 			t.Fatal("rejected debit")
 		}
 		return nil

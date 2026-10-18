@@ -105,7 +105,7 @@ func cliproxyPluginFree(ptr unsafe.Pointer, len C.size_t) {
 }
 
 //export cliproxyPluginShutdown
-func cliproxyPluginShutdown() {}
+func cliproxyPluginShutdown() { closeLedgerDBs() }
 
 func okEnvelope(v any) ([]byte, error) {
 	raw, errMarshal := json.Marshal(v)

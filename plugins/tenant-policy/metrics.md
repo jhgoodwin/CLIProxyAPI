@@ -3,9 +3,9 @@
 The tenant policy records usage for each authorized upstream execution attempt in its durable ledger. Attribution comes from the admission record: user, SHA-256 key identifier, provider, and upstream model. Raw caller secrets, upstream credentials, prompts, response bodies, and failure bodies are excluded. Delivery replay is deduplicated by attempt ID and usage record ID, including across restarts. Distinct retry attempts count independently, including failed executions that report tokens.
 
 ```sh
-tenant-policy --state /srv/tenant-policy/ledger.json metrics-export json /srv/tenant-policy/usage.json
-tenant-policy --state /srv/tenant-policy/ledger.json metrics-export csv /srv/tenant-policy/usage.csv
-tenant-policy --state /srv/tenant-policy/ledger.json dashboard /srv/tenant-policy/dashboard.html
+tenant-policy --state /srv/tenant-policy/ledger.db metrics-export json /srv/tenant-policy/usage.json
+tenant-policy --state /srv/tenant-policy/ledger.db metrics-export csv /srv/tenant-policy/usage.csv
+tenant-policy --state /srv/tenant-policy/ledger.db dashboard /srv/tenant-policy/dashboard.html
 ```
 
 Commands create private files with mode 0600 and refuse to overwrite existing files. Open the HTML report locally as an administrator. It has no hosted route, external assets, or JavaScript. Reports expose tenant activity and must be protected. CSV labels are escaped against spreadsheet formula execution. Reports include totals and breakdowns by user, key, provider, model, and UTC day. Regenerate the report to refresh its snapshot. Key breakdowns display each key’s current label alongside its stable SHA-256 identifier. JSON/CSV exports include `key_label`, joined from current key metadata; relabeling updates the note shown for all historical usage without changing attribution or totals.

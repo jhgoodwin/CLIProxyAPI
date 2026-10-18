@@ -32,9 +32,7 @@ func TestLedgerConcurrentTransactionsAndPermissions(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"users":{"u":{"providers":["p"],"limit_usd":"10","spent_usd":"0"}},"keys":{},"debits":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestLedgerJSON(t, path, `{"users":{"u":{"providers":["p"],"limit_usd":"10","spent_usd":"0"}},"keys":{},"debits":{}}`)
 	const n = 24
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
@@ -93,9 +91,7 @@ func privateLedgerPath(t *testing.T) string {
 
 func TestKeyRevokeAndHash(t *testing.T) {
 	path := privateLedgerPath(t)
-	if err := os.WriteFile(path, []byte(`{"users":{},"keys":{"`+KeyHash("secret")+`":{"user":"u","revoked":false}},"debits":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestLedgerJSON(t, path, `{"users":{},"keys":{"`+KeyHash("secret")+`":{"user":"u","revoked":false}},"debits":{}}`)
 	if err := runCLI([]string{"--state", path, "key-revoke", KeyHash("secret")}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,9 +107,7 @@ func TestKeyRevokeAndHash(t *testing.T) {
 
 func TestUserSetPreservesOverageBlockAndExplicitClear(t *testing.T) {
 	path := privateLedgerPath(t)
-	if err := os.WriteFile(path, []byte(`{"users":{"u":{"providers":["p"],"limit_usd":"1","spent_usd":"2","overage_blocked":true}},"keys":{},"debits":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestLedgerJSON(t, path, `{"users":{"u":{"providers":["p"],"limit_usd":"1","spent_usd":"2","overage_blocked":true}},"keys":{},"debits":{}}`)
 	if err := runCLI([]string{"--state", path, "user-set", "u", "3", "p"}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +134,7 @@ func TestUserSetPreservesOverageBlockAndExplicitClear(t *testing.T) {
 
 func TestPoolShareCLIAndLedgerClone(t *testing.T) {
 	path := privateLedgerPath(t)
-	if err := os.WriteFile(path, []byte(`{"users":{"u":{"providers":["p"],"limit_usd":"0","spent_usd":"0","pool_shares":{"p":"20"}}},"keys":{},"debits":{},"pools":{"p":{"start":1,"window_seconds":60,"consumed":2,"users":{"u":2}}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestLedgerJSON(t, path, `{"users":{"u":{"providers":["p"],"limit_usd":"0","spent_usd":"0","pool_shares":{"p":"20"}}},"keys":{},"debits":{},"pools":{"p":{"start":1,"window_seconds":60,"consumed":2,"users":{"u":2}}}}`)
 	if err := runCLI([]string{"--state", path, "user-share", "u", "p", "25.5"}); err != nil {
 		t.Fatal(err)
 	}

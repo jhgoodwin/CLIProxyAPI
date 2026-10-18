@@ -5,16 +5,9 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"math/big"
-	"os"
-	"path/filepath"
 	"strings"
-
-	"github.com/sirupsen/logrus"
-	"golang.org/x/sys/unix"
 )
 
 type AccountAlias struct {
@@ -33,10 +26,13 @@ type Ledger struct {
 	ResetAudit    []QuotaResetAudit            `json:"reset_audit,omitempty"`
 	Users         map[string]User              `json:"users"`
 	Keys          map[string]Key               `json:"keys"`
-	Debits        map[string]Debit             `json:"debits"`
 	Pools         map[string]PoolWindow        `json:"pools,omitempty"`
 	ReportedPools map[string]ReportedPoolState `json:"reported_pools,omitempty"`
-	Metrics       map[string]UsageMetric       `json:"metrics,omitempty"`
+
+	// History (attempts and usage records) is never loaded in full. Reads go
+	// through the open transaction; writes are staged and flushed at commit.
+	store *ledgerTx
+	stage ledgerStage
 }
 type User struct {
 	Providers      []string          `json:"providers"`
@@ -52,6 +48,8 @@ type Key struct {
 	User    string `json:"user"`
 	Revoked bool   `json:"revoked"`
 }
+
+// Debit is one admitted execution attempt (stored in the attempts table).
 type Debit struct {
 	IdentityOnly  bool            `json:"identity_only,omitempty"`
 	User          string          `json:"user"`
@@ -68,151 +66,27 @@ type Debit struct {
 }
 
 func emptyLedger() *Ledger {
-	return &Ledger{NamedPools: map[string]NamedPoolSnapshot{}, PoolMembers: map[string]map[string]bool{}, Accounts: map[string]AccountAlias{}, CreditPools: map[string]CreditPoolState{}, Users: map[string]User{}, Keys: map[string]Key{}, Debits: map[string]Debit{}, Pools: map[string]PoolWindow{}, ReportedPools: map[string]ReportedPoolState{}, Metrics: map[string]UsageMetric{}}
+	return &Ledger{NamedPools: map[string]NamedPoolSnapshot{}, PoolMembers: map[string]map[string]bool{}, Accounts: map[string]AccountAlias{}, CreditPools: map[string]CreditPoolState{}, Users: map[string]User{}, Keys: map[string]Key{}, Pools: map[string]PoolWindow{}, ReportedPools: map[string]ReportedPoolState{}}
 }
 
-// withLedger serializes all transactions across processes and writes mutations atomically.
-func withLedger(path string, mutate bool, fn func(*Ledger) error) error {
-	if !filepath.IsAbs(path) {
-		return errors.New("state path must be absolute")
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	dirInfo, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-		return errors.New("ledger parent must be a real directory")
-	}
-	if dirInfo.Mode().Perm()&0077 != 0 {
-		return errors.New("ledger parent permissions must be 0700")
-	}
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return errors.New("ledger must not be a symlink")
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	lockPath := path + ".lock"
-	if fi, err := os.Lstat(lockPath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return errors.New("ledger lock must not be a symlink")
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := lf.Close(); closeErr != nil {
-			logrus.Errorf("close ledger lock: %v", closeErr)
-		}
-	}()
-	if err = lf.Chmod(0600); err != nil {
-		return err
-	}
-	if err = unix.Flock(int(lf.Fd()), unix.LOCK_EX); err != nil {
-		return err
-	}
-	defer func() {
-		if unlockErr := unix.Flock(int(lf.Fd()), unix.LOCK_UN); unlockErr != nil {
-			logrus.Errorf("unlock ledger: %v", unlockErr)
-		}
-	}()
-	fi, err := os.Lstat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("ledger is not initialized; run init")
-		}
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
-		return errors.New("ledger must be a regular file")
-	}
-	if fi.Mode().Perm()&0077 != 0 {
-		return errors.New("ledger permissions must be 0600")
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var ledger Ledger
-	if err = json.Unmarshal(b, &ledger); err != nil {
-		return fmt.Errorf("decode ledger: %w", err)
-	}
-	if ledger.Users == nil {
-		ledger.Users = map[string]User{}
-	}
-	if ledger.Keys == nil {
-		ledger.Keys = map[string]Key{}
-	}
-	if ledger.Debits == nil {
-		ledger.Debits = map[string]Debit{}
-	}
-	if ledger.Pools == nil {
-		ledger.Pools = map[string]PoolWindow{}
-	}
-	if ledger.ReportedPools == nil {
-		ledger.ReportedPools = map[string]ReportedPoolState{}
-	}
-	if ledger.Metrics == nil {
-		ledger.Metrics = map[string]UsageMetric{}
-	}
-	// Work on a decoded private copy and persist only after a successful callback.
-	working := cloneLedger(&ledger)
-	if err = fn(working); err != nil {
-		return err
-	}
-	if !mutate {
+func cloneEvents(in map[string]bool) map[string]bool {
+	if in == nil {
 		return nil
 	}
-	b, err = json.MarshalIndent(working, "", "  ")
-	if err != nil {
-		return err
+	out := make(map[string]bool, len(in))
+	for k, v := range in {
+		out[k] = v
 	}
-	b = append(b, '\n')
-	tmp, err := os.CreateTemp(dir, ".tenant-ledger-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		if removeErr := os.Remove(tmpName); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			logrus.Errorf("remove temporary ledger: %v", removeErr)
-		}
-	}()
-	if err = tmp.Chmod(0600); err == nil {
-		_, err = tmp.Write(b)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	df, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := df.Close(); closeErr != nil {
-			logrus.Errorf("close ledger directory: %v", closeErr)
-		}
-	}()
-	return df.Sync()
+	return out
 }
 
+// cloneLedger deep-copies policy state and staged history writes. The clone
+// shares the open transaction, so trials can read history and either be
+// published with *l = *clone or discarded without leaking staged writes.
 func cloneLedger(in *Ledger) *Ledger {
 	out := emptyLedger()
+	out.store = in.store
+	out.stage = in.stage.clone()
 	for name, p := range in.NamedPools {
 		p.AccountSelectors = append([]string(nil), p.AccountSelectors...)
 		out.NamedPools[name] = p
@@ -263,16 +137,6 @@ func cloneLedger(in *Ledger) *Ledger {
 	for k, v := range in.Keys {
 		out.Keys[k] = v
 	}
-	for k, v := range in.Debits {
-		if v.Events != nil {
-			events := make(map[string]bool, len(v.Events))
-			for event, seen := range v.Events {
-				events[event] = seen
-			}
-			v.Events = events
-		}
-		out.Debits[k] = v
-	}
 	for k, v := range in.Pools {
 		if v.Users != nil {
 			users := make(map[string]int64, len(v.Users))
@@ -319,9 +183,6 @@ func cloneLedger(in *Ledger) *Ledger {
 			pool.Accounts = accounts
 		}
 		out.ReportedPools[provider] = pool
-	}
-	for id, metric := range in.Metrics {
-		out.Metrics[id] = metric
 	}
 	return out
 }

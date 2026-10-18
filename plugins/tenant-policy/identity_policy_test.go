@@ -60,14 +60,14 @@ func TestIdentityModeMediaCountAndWebsocketTurnAttribution(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := withLedger(path, false, func(l *Ledger) error {
-				d := l.Debits[r.AttemptID]
+				d, _ := testAttempt(t, l, r.AttemptID)
 				if !d.IdentityOnly || d.User != "u" || d.KeyHash != KeyHash("test-secret") || d.Provider != "p" || d.Model != "m" {
 					t.Fatalf("attribution: %#v", d)
 				}
 				if l.Users["u"].SpentUSD != "99" || len(l.Pools) != 0 {
 					t.Fatal("identity mode changed quotas")
 				}
-				rows := metricRows(l)
+				rows := testMetricRows(t, l)
 				if len(rows) != 1 || rows[0].User != "u" || rows[0].EstimatedUSD != nil || rows[0].BilledUSD != nil {
 					t.Fatalf("unknown usage cost: %#v", rows)
 				}
@@ -226,7 +226,7 @@ func TestIdentityMediaNeverEstimatesTextOnlyCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := withLedger(path, false, func(l *Ledger) error {
-		if metricRows(l)[0].EstimatedUSD != nil {
+		if testMetricRows(t, l)[0].EstimatedUSD != nil {
 			t.Fatal("media token price pretended accurate")
 		}
 		return nil

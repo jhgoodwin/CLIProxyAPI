@@ -13,13 +13,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/sirupsen/logrus"
 )
 
 func runCLI(args []string) error {
 	if len(args) < 3 || args[0] != "--state" {
-		return errors.New("usage: tenant-policy --state /absolute/path init|account-set|user-set|user-share|user-credit-share|quota-observe|credits-observe|quota-reset|user-disable|user-enable|user-clear-overage|key-create|key-list|key-label|key-revoke|metrics-export|dashboard|status")
+		return errors.New("usage: tenant-policy --state /absolute/path init|migrate-json|account-set|user-set|user-share|user-credit-share|quota-observe|credits-observe|quota-reset|user-disable|user-enable|user-clear-overage|key-create|key-list|key-label|key-revoke|metrics-export|dashboard|status")
 	}
 	path := args[1]
 	if !filepath.IsAbs(path) {
@@ -41,58 +39,19 @@ func runCLI(args []string) error {
 		if len(a) != 0 {
 			return errors.New("usage: init")
 		}
-		dir := filepath.Dir(path)
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return err
+		// Publish only a fully built ledger, and never replace an existing file.
+		return createLedger(path, emptyLedger())
+	}
+	if cmd == "migrate-json" {
+		if len(a) == 0 {
+			return errors.New("usage: migrate-json LEGACY_JSON... (oldest first; policy state comes from the last)")
 		}
-		dirInfo, err := os.Lstat(dir)
+		counts, err := migrateJSON(path, a)
 		if err != nil {
 			return err
 		}
-		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-			return errors.New("ledger parent must be a real directory")
-		}
-		if dirInfo.Mode().Perm()&0077 != 0 {
-			return errors.New("ledger parent permissions must be 0700")
-		}
-		// Publish only a fully written ledger, and never replace an existing file.
-		f, err := os.CreateTemp(dir, ".tenant-ledger-init-*")
-		if err != nil {
-			return err
-		}
-		tmpPath := f.Name()
-		defer func() {
-			if removeErr := os.Remove(tmpPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				logrus.Errorf("remove temporary ledger initialization: %v", removeErr)
-			}
-		}()
-		b, _ := json.MarshalIndent(emptyLedger(), "", "  ")
-		if err = f.Chmod(0600); err == nil {
-			_, err = f.Write(append(b, '\n'))
-		}
-		if err == nil {
-			err = f.Sync()
-		}
-		closeErr := f.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-		if err = os.Link(tmpPath, path); err != nil {
-			return err
-		}
-		d, err := os.Open(dir)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if closeErr := d.Close(); closeErr != nil {
-				logrus.Errorf("close ledger directory: %v", closeErr)
-			}
-		}()
-		return d.Sync()
+		fmt.Printf("migrated %d sources: users=%d keys=%d attempts=%d usage_records=%d\n", len(a), counts.Users, counts.Keys, counts.Attempts, counts.UsageRecords)
+		return nil
 	}
 	var createdToken string
 	readOnly := cmd == "status" || cmd == "key-list"

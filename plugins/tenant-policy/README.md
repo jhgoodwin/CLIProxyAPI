@@ -21,7 +21,7 @@ plugins:
       required: true
       enabled: true
       mode: identity
-      state: /srv/cliproxy-policy/ledger.json
+      state: /srv/cliproxy-policy/ledger.db
 ```
 
 Initialize the ledger and create a named user and labeled key with the CLI below. `user-set USER 0 PROVIDER...` accepts zero as the unused USD limit in this mode. Identity mode still requires one valid Bearer key, an enabled user, and access to the selected provider. Revoked keys fail subsequent authorization. Bootstrap host keys cannot bypass tenant authentication. Locally issued realtime ephemeral secrets are bound to their issuing tenant key and recheck that key, its user, and the Codex provider grant on each new request/connection. Keep `required: true` so missing, disabled, or failed plugins reject requests.
@@ -36,30 +36,47 @@ Responses WebSocket generation turns reauthorize their keys; existing streams an
 
 ## Build and initialize
 
+The ledger is a SQLite database (WAL mode, `synchronous=FULL`). The plugin opens it read-write
+but never creates it; run `init` first. Users, keys, pools and quota state live in normalized
+tables, attempts and usage records are per-row history, and the dashboard reads incrementally
+maintained `usage_rollups`, so per-request cost does not grow with history.
+
+Legacy JSON ledgers are converted once into a new database (oldest source first; policy state
+comes from the last source, attempt and usage history is the union):
+
+```sh
+./tenant-policy --state /srv/cliproxy-policy/ledger.db migrate-json ledger.archive.json ledger.json
+```
+
+`init` and `migrate-json` never replace an existing ledger, and refuse to run while a leftover
+`ledger.db-wal`, `ledger.db-shm` or `ledger.db-journal` exists at the target path: SQLite would
+replay a stale WAL from a previous database into the new one. To redo a migration, stop every
+process using the old ledger and move all `ledger.db*` files aside first.
+
 Use the same Go 1.26+ toolchain and target platform as the server, with CGO enabled:
 
 ```sh
 go build -o tenant-policy ./plugins/tenant-policy
 go build -buildmode=c-shared -o /srv/cliproxy-plugins/tenant-policy.so ./plugins/tenant-policy
-./tenant-policy --state /srv/cliproxy-policy/ledger.json init
-./tenant-policy --state /srv/cliproxy-policy/ledger.json account-set claude_sub_1 claude REPLACE_CLAUDE_AUTH_ID
-./tenant-policy --state /srv/cliproxy-policy/ledger.json account-set codex_sub_1 codex REPLACE_CODEX_AUTH_ID
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-set alice 20 claude codex openai-compatible-deepseek
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-share alice claude_shared 100
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-share alice codex_shared 100
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-credit-share alice codex_shared 100
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-set friend 0 codex
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-share friend codex_shared 50
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-credit-share friend codex_shared 50
-./tenant-policy --state /srv/cliproxy-policy/ledger.json key-create alice "Website production"
-./tenant-policy --state /srv/cliproxy-policy/ledger.json key-list
-./tenant-policy --state /srv/cliproxy-policy/ledger.json key-label KEY_SHA256_HASH "Website staging"
-./tenant-policy --state /srv/cliproxy-policy/ledger.json key-label KEY_SHA256_HASH "" # Clear the label
-./tenant-policy --state /srv/cliproxy-policy/ledger.json key-revoke KEY_SHA256_HASH
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-disable alice
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-enable alice
-./tenant-policy --state /srv/cliproxy-policy/ledger.json status
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-clear-overage alice
+./tenant-policy --state /srv/cliproxy-policy/ledger.db init
+./tenant-policy --state /srv/cliproxy-policy/ledger.db account-set claude_sub_1 claude REPLACE_CLAUDE_AUTH_ID
+./tenant-policy --state /srv/cliproxy-policy/ledger.db account-set codex_sub_1 codex REPLACE_CODEX_AUTH_ID
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-set alice 20 claude codex openai-compatible-deepseek
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-share alice claude_shared 100
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-share alice codex_shared 100
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-credit-share alice codex_shared 100
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-set friend 0 codex
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-share friend codex_shared 50
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-credit-share friend codex_shared 50
+./tenant-policy --state /srv/cliproxy-policy/ledger.db key-create alice "Website production"
+./tenant-policy --state /srv/cliproxy-policy/ledger.db key-list
+./tenant-policy --state /srv/cliproxy-policy/ledger.db key-label KEY_SHA256_HASH "Website staging"
+./tenant-policy --state /srv/cliproxy-policy/ledger.db key-label KEY_SHA256_HASH "" # Clear the label
+./tenant-policy --state /srv/cliproxy-policy/ledger.db key-revoke KEY_SHA256_HASH
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-disable alice
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-enable alice
+./tenant-policy --state /srv/cliproxy-policy/ledger.db status
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-clear-overage alice
 ```
 
 Keys print once after durable creation. `key-create USER [LABEL]` accepts an optional human-readable note; quote labels containing spaces. `key-label HASH LABEL` updates or clears the note, including for archived keys. `key-list` includes labels. Labels need not be unique and do not change authentication, balances, or the stable SHA-256 key identifier. Clients use `Authorization: Bearer KEY`; legacy host keys, query credentials, and alternate auth headers are not accepted. Multiple keys share the same user balance. Changes are effective for subsequent authorization checks without restarting. Store the ledger in its own private directory on a local filesystem with reliable flock, atomic rename, and fsync. The server and CLI must use the same OS account/state file. Back up this directory; deleting or rolling back it resets accounting. Do not use separate ledgers across replicas. CLI `user-set` preserves consumption and disable/overage state; increasing the limit is an explicit administrator action.
@@ -67,7 +84,7 @@ Keys print once after durable creation. `key-create USER [LABEL]` accepts an opt
 `user-set` replaces the user's provider list. A literal `*` grants every current and future provider, including realtime Codex routes. Quote it in the shell to prevent filename expansion:
 
 ```sh
-./tenant-policy --state /srv/cliproxy-policy/ledger.json user-set personal 0 '*'
+./tenant-policy --state /srv/cliproxy-policy/ledger.db user-set personal 0 '*'
 ```
 
 This example uses identity mode's unused USD limit. The wildcard only grants provider access: disabled users, revoked keys, configured model restrictions, and quota-mode pricing, budgets, and pool shares still apply. It does not configure upstream providers or credentials. Use explicit provider IDs to keep a user's access restricted. Existing explicit lists retain their meaning; no ledger migration is needed.
@@ -96,7 +113,7 @@ plugins:
       required: true
       enabled: true
       priority: 100
-      state: /srv/cliproxy-policy/ledger.json
+      state: /srv/cliproxy-policy/ledger.db
       prices: /srv/cliproxy-policy/prices.json
       pools:
         claude_shared:

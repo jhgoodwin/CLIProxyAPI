@@ -28,7 +28,7 @@ func TestCreditSharesNativeBalancesAndAddedAccounts(t *testing.T) {
 	if err := reserveCreditPool(l, p, req("a", map[string]string{"a": "62500"}), "friend", u); err != nil {
 		t.Fatal(err)
 	}
-	if l.CreditPools["codex"].Accounts["a"].Capacity != "62500" || len(l.Debits) != 0 {
+	if l.CreditPools["codex"].Accounts["a"].Capacity != "62500" || len(testAttempts(t, l)) != 0 {
 		t.Fatal("native credits converted or dollar debit created")
 	}
 	now = now.Add(time.Second)

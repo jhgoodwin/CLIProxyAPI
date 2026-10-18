@@ -50,7 +50,7 @@ func TestAdmissionUSDDenialPublishesFactsOnly(t *testing.T) {
 		if w.Remaining != 900000 || w.Users["u"] != 100000 || len(w.Attempts) != 0 {
 			t.Fatalf("facts or trial spending incorrect: %#v", w)
 		}
-		if l.Users["u"].SpentUSD != "0.1" || len(l.Debits) != 1 {
+		if l.Users["u"].SpentUSD != "0.1" || len(testAttempts(t, l)) != 1 {
 			t.Fatalf("denial spent: %#v", l)
 		}
 		return nil
@@ -82,7 +82,7 @@ func TestAdmissionInternalErrorRollsBackFacts(t *testing.T) {
 		t.Fatal("invalid internal state allowed")
 	}
 	if err := withLedger(path, false, func(l *Ledger) error {
-		if len(l.ReportedPools) != 0 || len(l.Debits) != 0 {
+		if len(l.ReportedPools) != 0 || len(testAttempts(t, l)) != 0 {
 			t.Fatal("internal error published facts or debit")
 		}
 		return nil
@@ -214,7 +214,7 @@ func TestSchedulerInternalErrorRollsBackFacts(t *testing.T) {
 		t.Fatalf("invalid inventory did not reject: %#v %v", response, err)
 	}
 	if err := withLedger(path, false, func(l *Ledger) error {
-		if len(l.ReportedPools) != 0 || len(l.Debits) != 0 {
+		if len(l.ReportedPools) != 0 || len(testAttempts(t, l)) != 0 {
 			t.Fatal("scheduler internal error published facts or debit")
 		}
 		return nil

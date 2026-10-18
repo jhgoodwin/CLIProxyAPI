@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -154,10 +153,7 @@ func TestPoolLedgerConcurrencyRollbackAndRestart(t *testing.T) {
 	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(l)
-	if err := os.WriteFile(path, b, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestLedger(t, path, l)
 	var wg sync.WaitGroup
 	results := make(chan error, 32)
 	for i := 0; i < 32; i++ {

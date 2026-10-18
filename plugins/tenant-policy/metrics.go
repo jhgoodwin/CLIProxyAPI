@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"sort"
 	"strings"
 	"time"
 
@@ -91,10 +90,9 @@ func recordUsage(l *Ledger, r pluginapi.UsageRecord, debit Debit) error {
 	if r.AttemptID == "" || r.RequestID == "" {
 		return nil
 	}
-	idBytes, _ := json.Marshal([]string{r.AttemptID, r.RequestID})
-	id := string(idBytes)
-	if _, exists := l.Metrics[id]; exists {
-		return nil
+	exists, err := l.hasUsage(r.AttemptID, r.RequestID)
+	if err != nil || exists {
+		return err
 	}
 	m := UsageMetric{AttemptID: r.AttemptID, RecordID: r.RequestID, User: debit.User, KeyHash: debit.KeyHash, Provider: debit.Provider, Model: debit.Model, RequestedAt: r.RequestedAt, Failed: r.Failed, Quality: "not reported", PriceSource: debit.EstimateRates.Source}
 	m.Reported = r.Detail
@@ -149,26 +147,17 @@ func recordUsage(l *Ledger, r pluginapi.UsageRecord, debit Debit) error {
 			m.EstimatedUSD = &text
 		}
 	}
-	if l.Metrics == nil {
-		l.Metrics = map[string]UsageMetric{}
-	}
-	l.Metrics[id] = m
+	l.putUsage(m)
 	return nil
 }
 
-func metricRows(l *Ledger) []UsageMetric {
-	rows := make([]UsageMetric, 0, len(l.Metrics))
-	for _, m := range l.Metrics {
+// metricRows returns every usage record ordered by time, attempt and record.
+// Reports should prefer streaming via eachUsage.
+func metricRows(l *Ledger) ([]UsageMetric, error) {
+	rows := []UsageMetric{}
+	err := l.eachUsage(func(m UsageMetric) error {
 		rows = append(rows, m)
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].RequestedAt.Equal(rows[j].RequestedAt) {
-			if rows[i].AttemptID == rows[j].AttemptID {
-				return rows[i].RecordID < rows[j].RecordID
-			}
-			return rows[i].AttemptID < rows[j].AttemptID
-		}
-		return rows[i].RequestedAt.Before(rows[j].RequestedAt)
+		return nil
 	})
-	return rows
+	return rows, err
 }
