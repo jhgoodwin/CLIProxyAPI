@@ -23,7 +23,6 @@ type Ledger struct {
 	PoolMembers   map[string]map[string]bool   `json:"pool_members,omitempty"`
 	Accounts      map[string]AccountAlias      `json:"accounts,omitempty"`
 	CreditPools   map[string]CreditPoolState   `json:"credit_pools,omitempty"`
-	ResetAudit    []QuotaResetAudit            `json:"reset_audit,omitempty"`
 	Users         map[string]User              `json:"users"`
 	Keys          map[string]Key               `json:"keys"`
 	Pools         map[string]PoolWindow        `json:"pools,omitempty"`
@@ -31,8 +30,9 @@ type Ledger struct {
 
 	// History (attempts and usage records) is never loaded in full. Reads go
 	// through the open transaction; writes are staged and flushed at commit.
-	store *ledgerTx
-	stage ledgerStage
+	scopes map[string]string
+	store  *ledgerTx
+	stage  ledgerStage
 }
 type User struct {
 	Providers      []string          `json:"providers"`
@@ -47,6 +47,9 @@ type Key struct {
 	Label   string `json:"label,omitempty"`
 	User    string `json:"user"`
 	Revoked bool   `json:"revoked"`
+	// scope caches the stored api_keys.scope column; empty means "derive
+	// from the hash" (new keys). It is never serialized.
+	scope string
 }
 
 // Debit is one admitted execution attempt (stored in the attempts table).
@@ -101,7 +104,6 @@ func cloneLedger(in *Ledger) *Ledger {
 	for name, a := range in.Accounts {
 		out.Accounts[name] = a
 	}
-	out.ResetAudit = append([]QuotaResetAudit(nil), in.ResetAudit...)
 	for provider, pool := range in.CreditPools {
 		accounts := map[string]CreditAccountState{}
 		for id, a := range pool.Accounts {

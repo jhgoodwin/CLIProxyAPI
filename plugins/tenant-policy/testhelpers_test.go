@@ -47,7 +47,7 @@ func testAttempts(t *testing.T, l *Ledger) map[string]Debit {
 	t.Helper()
 	out := map[string]Debit{}
 	if l.store != nil {
-		rows, err := l.store.tx.Query(`SELECT attempt_id FROM attempts`)
+		rows, err := l.store.Query(`SELECT attempt_id FROM attempts`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,6 +83,15 @@ func testMetricRows(t *testing.T, l *Ledger) []UsageMetric {
 	return rows
 }
 
+func testResetAudit(t *testing.T, l *Ledger) []QuotaResetAudit {
+	t.Helper()
+	audit, err := l.resetAudit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return audit
+}
+
 func testSummary(t *testing.T, l *Ledger) dashboardData {
 	t.Helper()
 	d, err := dashboardSummary(l)
@@ -107,7 +116,7 @@ func ledgerDump(t *testing.T, path string) []byte {
 	t.Helper()
 	var b strings.Builder
 	if err := withLedger(path, false, func(l *Ledger) error {
-		tables, err := l.store.tx.Query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+		tables, err := l.store.Query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
 		if err != nil {
 			return err
 		}
@@ -121,9 +130,9 @@ func ledgerDump(t *testing.T, path string) []byte {
 		}
 		closeRows(tables)
 		for _, name := range names {
-			rows, err := l.store.tx.Query(`SELECT * FROM ` + name + ` ORDER BY 1, 2`)
+			rows, err := l.store.Query(`SELECT * FROM ` + name + ` ORDER BY 1, 2`)
 			if err != nil {
-				rows, err = l.store.tx.Query(`SELECT * FROM ` + name + ` ORDER BY 1`)
+				rows, err = l.store.Query(`SELECT * FROM ` + name + ` ORDER BY 1`)
 			}
 			if err != nil {
 				return err

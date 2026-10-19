@@ -31,7 +31,7 @@ func fullStateLedger() *Ledger {
 	l.Accounts["team-one"] = AccountAlias{Provider: "codex", AuthID: "auth-1"}
 	l.NamedPools["named"] = NamedPoolSnapshot{Provider: "codex", AccountSelectors: []string{"team-*", "solo"}}
 	l.PoolMembers["named"] = map[string]bool{"auth-1": true, "auth-2": false}
-	l.ResetAudit = []QuotaResetAudit{{Timestamp: at, Resource: "credits", Pool: "named", Provider: "codex", AuthID: "auth-1", Reason: "first"}, {Timestamp: at.Add(time.Second), Resource: "renewing", Provider: "codex", Reason: "second"}}
+	l.stage.audit = []QuotaResetAudit{{Timestamp: at, Resource: "credits", Pool: "named", Provider: "codex", AuthID: "auth-1", Reason: "first"}, {Timestamp: at.Add(time.Second), Resource: "renewing", Provider: "codex", Reason: "second"}}
 	l.Pools["p"] = PoolWindow{Start: 100, WindowSeconds: 60, Consumed: 7, Users: map[string]int64{"u": 5, "v": 2}}
 	l.Pools["q"] = PoolWindow{Start: 1, WindowSeconds: 2, Consumed: 0}
 	l.ReportedPools["codex"] = ReportedPoolState{
@@ -55,10 +55,14 @@ func fullStateLedger() *Ledger {
 
 // comparableState erases nil-versus-empty differences that the structs never rely on.
 func comparableState(l *Ledger) string {
+	audit, err := l.resetAudit()
+	if err != nil {
+		return err.Error()
+	}
 	b, _ := json.Marshal(struct {
 		*Ledger
 		Audit []QuotaResetAudit
-	}{l, l.ResetAudit})
+	}{l, audit})
 	return string(b)
 }
 
@@ -69,7 +73,7 @@ func TestSQLiteRoundTripEveryStateTable(t *testing.T) {
 	for _, table := range stateTables {
 		if err := withLedger(path, false, func(l *Ledger) error {
 			var n int
-			if err := l.store.tx.QueryRow(`SELECT count(*) FROM ` + table.name).Scan(&n); err != nil {
+			if err := l.store.QueryRow(`SELECT count(*) FROM ` + table.name).Scan(&n); err != nil {
 				return err
 			}
 			if n == 0 {
@@ -118,7 +122,9 @@ func TestSQLiteRoundTripEveryStateTable(t *testing.T) {
 		l.NamedPools["named"] = NamedPoolSnapshot{Provider: "codex", AccountSelectors: []string{"solo"}}
 		l.PoolMembers["named"]["auth-3"] = true
 		delete(l.PoolMembers["named"], "auth-2")
-		l.ResetAudit = append(l.ResetAudit, QuotaResetAudit{Resource: "credits", Provider: "codex", Reason: "third"})
+		if err := appendResetAudit(l, QuotaResetAudit{Resource: "credits", Provider: "codex", Reason: "third"}); err != nil {
+			panic(err)
+		}
 		l.Pools["p"].Users["u"] = 99
 		delete(l.Pools, "q")
 		rp := l.ReportedPools["codex"]

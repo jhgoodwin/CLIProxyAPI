@@ -177,7 +177,7 @@ func (m memRollups) put(r *rollupRow) error {
 
 // sqlRollupSink caches rows touched in one transaction and writes each once.
 type sqlRollupSink struct {
-	tx    *sql.Tx
+	tx    *ledgerTx
 	cache map[[2]string]*rollupRow
 }
 
@@ -260,7 +260,7 @@ func (s *sqlRollupSink) write(r *rollupRow) error {
 func (l *Ledger) rollups() (memRollups, error) {
 	out := memRollups{}
 	if l.store != nil {
-		rows, err := l.store.tx.Query(`SELECT ` + rollupCols + ` FROM usage_rollups`)
+		rows, err := l.store.Query(`SELECT ` + rollupCols + ` FROM usage_rollups`)
 		if err != nil {
 			return nil, fmt.Errorf("read usage rollups: %w", err)
 		}
@@ -292,7 +292,7 @@ func (l *Ledger) rollups() (memRollups, error) {
 	for k, m := range l.stage.usage {
 		if l.store != nil {
 			var one int
-			err := l.store.tx.QueryRow(`SELECT 1 FROM usage_records WHERE attempt_id = ? AND record_id = ?`, k.attempt, k.record).Scan(&one)
+			err := l.store.QueryRow(`SELECT 1 FROM usage_records WHERE attempt_id = ? AND record_id = ?`, k.attempt, k.record).Scan(&one)
 			if err == nil {
 				continue
 			}

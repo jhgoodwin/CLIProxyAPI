@@ -3,6 +3,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,7 +115,7 @@ func decodePolicyConfig(raw []byte) (policyConfig, error) {
 }
 
 func loadPolicyDependencies(c policyConfig) (map[string]map[string]json.RawMessage, error) {
-	if err := withLedger(c.State, false, func(*Ledger) error { return nil }); err != nil {
+	if err := withWorking(c.State, false, func(*Ledger) error { return nil }); err != nil {
 		return nil, err
 	}
 	var catalog map[string]map[string]json.RawMessage
@@ -266,17 +267,48 @@ func configSnapshot() policyConfig {
 	return configState.cfg
 }
 func principal(hash string) string { return "tenant-policy:" + hash }
+
+// keyScope is the value stored in api_keys.scope for a key hash. It must equal
+// the host's caller scope of the key's principal.
+func keyScope(hash string) string { return session.CallerScope(principal(hash)) }
+
+// userForScope resolves a caller scope with one indexed lookup; the user comes
+// from the transaction's loaded state.
 func userForScope(l *Ledger, scope string) (string, User, error) {
-	if scope != "" {
+	invalid := errors.New("invalid or revoked tenant key")
+	if scope == "" {
+		return "", User{}, invalid
+	}
+	if l.scopes != nil {
+		k, ok := l.Keys[l.scopes[scope]]
+		if u, exists := l.Users[k.User]; ok && exists && !k.Revoked && !u.Disabled {
+			return k.User, u, nil
+		}
+		return "", User{}, invalid
+	}
+	if l.store == nil {
 		for hash, k := range l.Keys {
-			if session.CallerScope(principal(hash)) == scope && !k.Revoked {
+			if keyScope(hash) == scope && !k.Revoked {
 				if u, ok := l.Users[k.User]; ok && !u.Disabled {
 					return k.User, u, nil
 				}
 			}
 		}
+		return "", User{}, invalid
 	}
-	return "", User{}, errors.New("invalid or revoked tenant key")
+	var userID string
+	var revoked int64
+	err := l.store.QueryRow(`SELECT user_id, revoked FROM api_keys WHERE scope = ?`, scope).Scan(&userID, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", User{}, invalid
+	}
+	if err != nil {
+		return "", User{}, fmt.Errorf("read tenant key: %w", err)
+	}
+	if u, ok := l.Users[userID]; ok && revoked == 0 && !u.Disabled {
+		return userID, u, nil
+	}
+	return "", User{}, invalid
 }
 func allowed(u User, p string) bool {
 	for _, a := range u.Providers {
@@ -323,23 +355,15 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 			}
 			hash = KeyHash(parts[1])
 		}
-		accepted := false
-		err := withLedger(configSnapshot().State, false, func(l *Ledger) error {
-			k, ok := l.Keys[hash]
-			if ok && !k.Revoked {
-				u, exists := l.Users[k.User]
-				accepted = exists && !u.Disabled
-				if accepted && identityCodexPath(r.Path) {
-					// These routes select Codex outside request interception and
-					// cannot enforce an optional per-model identity restriction.
-					c := configSnapshot()
-					accepted = c.Mode == "identity" && len(c.Models) == 0 && allowed(u, "codex")
-				}
-			}
-			return nil
-		})
+		u, accepted, err := activeKeyUser(configSnapshot().State, hash)
 		if err != nil {
 			return nil, err
+		}
+		if accepted && identityCodexPath(r.Path) {
+			// These routes select Codex outside request interception and
+			// cannot enforce an optional per-model identity restriction.
+			c := configSnapshot()
+			accepted = c.Mode == "identity" && len(c.Models) == 0 && allowed(u, "codex")
 		}
 		response := pluginapi.FrontendAuthResponse{Authenticated: accepted}
 		if accepted {
@@ -356,7 +380,8 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 		selected := ""
 		var quotaErr error
 		scope, _ := r.Options.Metadata["caller_scope"].(string)
-		err := withLedger(c.State, true, func(l *Ledger) error {
+		// Identity mode only reads; quota mode persists refreshed facts.
+		err := withWorking(c.State, c.Mode != "identity", func(l *Ledger) error {
 			id, u, err := userForScope(l, scope)
 			if err != nil {
 				return err
@@ -396,7 +421,7 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 					}
 					// Selection never spends capacity. Actual admission repeats
 					// this check under the ledger lock after auth selection.
-					if err := reserveResource(cloneLedger(l), c.Pools, probe, id, u, resource, modelPool(c, requested, a.Provider)); err != nil {
+					if err := reserveResource(cloneWorking(l), c.Pools, probe, id, u, resource, modelPool(c, requested, a.Provider)); err != nil {
 						var exhausted poolExhaustedError
 						if !errors.As(err, &exhausted) {
 							return err
@@ -445,6 +470,9 @@ type admissionResult struct {
 	Denial error
 }
 
+// payloadWalkHook lets tests pause inside the payload walk.
+var payloadWalkHook func()
+
 func interceptRequest(method string, raw []byte) ([]byte, error) {
 	var r pluginapi.RequestInterceptRequest
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -472,8 +500,14 @@ func interceptRequest(method string, raw []byte) ([]byte, error) {
 		// Actual provider and normalized model are trusted host selection metadata.
 		m = modelPolicy{Provider: r.Provider, UpstreamModel: r.Model, estimateRates: MetricRates{Source: "no pricing configured"}}
 	}
+	// Identity attribution walks the body before the write transaction, so a
+	// large payload never holds the ledger writer.
+	unsupported := false
+	if c.Mode == "identity" && method == pluginabi.MethodRequestInterceptAfter {
+		unsupported = !quotaRequestPath(path) || validateTextPayload(r.Body) != nil
+	}
 	var result admissionResult
-	err := withLedger(c.State, method == pluginabi.MethodRequestInterceptAfter, func(l *Ledger) error {
+	err := withWorking(c.State, method == pluginabi.MethodRequestInterceptAfter, func(l *Ledger) error {
 		id, u, err := authorizeAdmission(l, r, m, c.Mode == "identity")
 		if err != nil || method == pluginabi.MethodRequestInterceptBefore {
 			return err
@@ -483,7 +517,7 @@ func interceptRequest(method string, raw []byte) ([]byte, error) {
 		}
 		if c.Mode == "identity" {
 			rates := m.estimateRates
-			if !quotaRequestPath(path) || validateTextPayload(r.Body) != nil {
+			if unsupported {
 				rates.Unsupported = true
 				rates.Source += " (media or non-generation cost unknown)"
 			}
@@ -550,7 +584,7 @@ func validateAttempt(l *Ledger, r pluginapi.RequestInterceptRequest, m modelPoli
 // evaluateAdmission owns a private trial. The caller keeps its facts-only ledger
 // on denial, and publishes Next only after every resource and USD check succeeds.
 func evaluateAdmission(facts *Ledger, pools PoolConfig, r pluginapi.RequestInterceptRequest, m modelPolicy, id string, u User) (admissionResult, error) {
-	next := cloneLedger(facts)
+	next := cloneWorking(facts)
 	if err := reserveResource(next, pools, r, id, u, m.QuotaResource, m.Pool); err != nil {
 		var exhausted poolExhaustedError
 		if errors.As(err, &exhausted) {
@@ -599,7 +633,7 @@ func settle(r pluginapi.UsageRecord) error {
 	if d.InputTokens < 0 || d.OutputTokens < 0 || d.ReasoningTokens < 0 || d.CachedTokens < 0 || d.CacheReadTokens < 0 || d.CacheCreationTokens < 0 {
 		return errors.New("invalid usage counters")
 	}
-	return withLedger(configSnapshot().State, true, func(l *Ledger) error {
+	return withWorking(configSnapshot().State, true, func(l *Ledger) error {
 		debit, ok, err := l.attempt(r.AttemptID)
 		if err != nil || !ok {
 			return err
@@ -715,6 +749,9 @@ func catalogRates(entry map[string]json.RawMessage) (string, string, error) {
 // Text-only billing excludes hosted tools and media whose costs cannot be
 // represented by the supported token-rate policy.
 func validateTextPayload(body []byte) error {
+	if payloadWalkHook != nil {
+		payloadWalkHook()
+	}
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return errors.New("tenant requests require a JSON text payload")

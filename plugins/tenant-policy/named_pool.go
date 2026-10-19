@@ -193,7 +193,7 @@ func reserveResource(l *Ledger, pools PoolConfig, r pluginapi.RequestInterceptRe
 // Prepare membership and observations once, before trying either resource.
 // Each resource starts from this same baseline; failed trials cannot leak spending.
 func prepareResourceTrial(l *Ledger, p PoolDefinition, r pluginapi.RequestInterceptRequest) (*Ledger, error) {
-	prepared := cloneLedger(l)
+	prepared := cloneWorking(l)
 	if p.Provider != "" {
 		if prepared.PoolMembers[p.name] == nil {
 			prepared.PoolMembers[p.name] = map[string]bool{}
@@ -214,7 +214,7 @@ func prepareResourceTrial(l *Ledger, p PoolDefinition, r pluginapi.RequestInterc
 }
 
 func tryResource(prepared *Ledger, p PoolDefinition, r pluginapi.RequestInterceptRequest, id string, u User, credits bool) (*Ledger, error) {
-	trial := cloneLedger(prepared)
+	trial := cloneWorking(prepared)
 	var err error
 	if credits {
 		if p.Mode != "reported" {

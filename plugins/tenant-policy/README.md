@@ -24,7 +24,7 @@ plugins:
       state: /srv/cliproxy-policy/ledger.db
 ```
 
-Initialize the ledger and create a named user and labeled key with the CLI below. `user-set USER 0 PROVIDER...` accepts zero as the unused USD limit in this mode. Identity mode still requires one valid Bearer key, an enabled user, and access to the selected provider. Revoked keys fail subsequent authorization. Bootstrap host keys cannot bypass tenant authentication. Locally issued realtime ephemeral secrets are bound to their issuing tenant key and recheck that key, its user, and the Codex provider grant on each new request/connection. Keep `required: true` so missing, disabled, or failed plugins reject requests.
+Initialize the ledger and create a named user and labeled key with the CLI below. `user-set USER 0 PROVIDER...` accepts zero as the unused USD limit in this mode. Identity mode still requires one valid Bearer key, an enabled user, and access to the selected provider. Revoked keys fail authorization after the administrative refresh described below (normally within five seconds of active access). Bootstrap host keys cannot bypass tenant authentication. Locally issued realtime ephemeral secrets are bound to their issuing tenant key and recheck that key, its user, and the Codex provider grant on each new request/connection. Keep `required: true` so missing, disabled, or failed plugins reject requests.
 
 Identity mode permits the proxy's implemented HTTP APIs: text and multimodal chat/messages/responses, image generation and edits, speech/TTS, video, model discovery, Gemini interactions and token counting, compact responses, and Codex direct aliases. It also permits Responses WebSockets and Codex realtime APIs. It does not add new upstream capabilities or an audio transcription endpoint. Home dispatch and unaudited plugin execution paths remain unavailable.
 
@@ -40,6 +40,32 @@ The ledger is a SQLite database (WAL mode, `synchronous=FULL`). The plugin opens
 but never creates it; run `init` first. Users, keys, pools and quota state live in normalized
 tables, attempts and usage records are per-row history, and the dashboard reads incrementally
 maintained `usage_rollups`, so per-request cost does not grow with history.
+
+The intended deployment is **one proxy server**, about ten friends/apps, and infrequent CLI
+administration on a local filesystem. Current policy/quota state is loaded once into a
+per-ledger mutex-protected working snapshot. Warm authentication, identity selection and
+before checks perform no policy SQL. On the next access after five seconds, the server
+checks the pinned writer connection's `data_version` and reloads only if another connection
+committed. There is no idle refresh worker. External revoke, disable, grants and allowances
+are therefore eventually visible; mutation transactions may observe them earlier. Existing
+streams are not interrupted. A failed refresh returns an error without publishing partial state.
+
+Every mutation takes `BEGIN IMMEDIATE`, checks that same pinned connection's version,
+and reloads external changes before computing accounting. Explicit accounting-only SQL and
+keyed history/rollup writes commit synchronously with `FULL` durability **before** publishing
+the new snapshot. CLI and server writers serialize through SQLite; stale cached policy never
+writes back over a CLI change. Reconnecting invalidates the snapshot. Cold CLI/init/migration
+retain generic normalized-table persistence, not used for server request saveback. Small
+in-memory user/quota copies and typed comparisons remain; immutable key/policy maps are shared.
+This is not multi-server/HA coordination, async persistence, or a reduced-durability cache.
+
+Existing schema v1 SQLite ledgers upgrade automatically to v2 when the new CLI or plugin
+opens them. **Stop all old CLI and server/plugin processes before running either new artifact.**
+The upgrade first creates a unique `<db>.pre-v2-<UTC timestamp>` backup next to the database
+with mode `0600`, never overwriting an existing file. A freshly started old binary refuses
+v2, but an already-running old process may retain cached database handles: do not mix
+cached old and new processes against the same ledger. Restart all users of the ledger
+with the new binaries after the upgrade.
 
 Legacy JSON ledgers are converted once into a new database (oldest source first; policy state
 comes from the last source, attempt and usage history is the union):

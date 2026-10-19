@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	_ "modernc.org/sqlite"
@@ -25,7 +28,10 @@ import (
 // loaded into Ledger structs per transaction and persisted as a row diff;
 // attempt and usage history is only touched row by row, and usage reports read
 // incrementally maintained rollups.
-const ledgerSchemaVersion = 1
+//
+// Version 2 adds api_keys.scope, the one-way caller scope of the key's
+// principal, so key lookups by scope are indexed (see migrateLedgerV2).
+const ledgerSchemaVersion = 2
 
 const ledgerSchema = `
 CREATE TABLE users (
@@ -52,9 +58,11 @@ CREATE TABLE api_keys (
 	hash TEXT PRIMARY KEY,
 	user_id TEXT NOT NULL,
 	label TEXT NOT NULL,
-	revoked INTEGER NOT NULL
+	revoked INTEGER NOT NULL,
+	scope TEXT
 ) WITHOUT ROWID;
 CREATE INDEX api_keys_user ON api_keys (user_id);
+CREATE UNIQUE INDEX api_keys_scope ON api_keys (scope);
 CREATE TABLE account_aliases (
 	name TEXT PRIMARY KEY,
 	provider TEXT NOT NULL,
@@ -253,16 +261,70 @@ var sqliteHeader = []byte("SQLite format 3\x00")
 var beforeLedgerCommit func() error
 
 // ledgerTx connects a Ledger to its open transaction for history lookups.
+// Every statement goes through it so SQL chattiness stays measurable.
 type ledgerTx struct {
 	tx *sql.Tx
+}
+
+// sqlStats counts SQL statements issued through ledgerTx and ledger
+// transactions begun by withLedger. It costs one atomic add per statement.
+// sqlTrace is a test-only hook for SQL templates, never arguments.
+var sqlTrace func(string)
+
+var sqlStats struct {
+	queries, execs, txs atomic.Int64
+}
+
+type sqlCounts struct{ Queries, Execs, Txs int64 }
+
+func (c sqlCounts) Statements() int64 { return c.Queries + c.Execs }
+
+func readSQLCounts() sqlCounts {
+	return sqlCounts{Queries: sqlStats.queries.Load(), Execs: sqlStats.execs.Load(), Txs: sqlStats.txs.Load()}
+}
+
+func (c sqlCounts) sub(o sqlCounts) sqlCounts {
+	return sqlCounts{Queries: c.Queries - o.Queries, Execs: c.Execs - o.Execs, Txs: c.Txs - o.Txs}
+}
+
+func (t *ledgerTx) Query(query string, args ...any) (*sql.Rows, error) {
+	if sqlTrace != nil {
+		sqlTrace(query)
+	}
+	sqlStats.queries.Add(1)
+	return t.tx.Query(query, args...)
+}
+
+func (t *ledgerTx) QueryRow(query string, args ...any) *sql.Row {
+	if sqlTrace != nil {
+		sqlTrace(query)
+	}
+	sqlStats.queries.Add(1)
+	return t.tx.QueryRow(query, args...)
+}
+
+func (t *ledgerTx) Exec(query string, args ...any) (sql.Result, error) {
+	if sqlTrace != nil {
+		sqlTrace(query)
+	}
+	sqlStats.execs.Add(1)
+	return t.tx.Exec(query, args...)
 }
 
 type ledgerDB struct {
 	dev, ino    uint64
 	write, read *sql.DB
+	mu          sync.Mutex
+	conn        *sql.Conn // pinned: data_version is connection-local
+	working     *Ledger
+	version     int64
+	checked     time.Time
 }
 
 func (h *ledgerDB) close() {
+	if h.conn != nil {
+		_ = h.conn.Close()
+	}
 	for _, db := range []*sql.DB{h.write, h.read} {
 		if errClose := db.Close(); errClose != nil {
 			logrus.Errorf("close ledger database: %v", errClose)
@@ -392,6 +454,12 @@ func openLedgerDB(path string, fi os.FileInfo) (*ledgerDB, error) {
 		h.close()
 		return nil, fmt.Errorf("open ledger: %w", err)
 	}
+	if version == 1 {
+		if version, err = migrateLedgerV2(path, write); err != nil {
+			h.close()
+			return nil, fmt.Errorf("migrate ledger to schema v2: %w", err)
+		}
+	}
 	if version != ledgerSchemaVersion {
 		h.close()
 		if version == 0 {
@@ -415,18 +483,28 @@ func withLedger(path string, mutate bool, fn func(*Ledger) error) error {
 	if err != nil {
 		return err
 	}
-	db := h.read
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var sqlTx *sql.Tx
 	if mutate {
-		db = h.write
+		if h.conn == nil {
+			h.conn, err = h.write.Conn(context.Background())
+		}
+		if err == nil {
+			sqlTx, err = h.conn.BeginTx(context.Background(), nil)
+		}
+	} else {
+		sqlTx, err = h.read.Begin()
 	}
-	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin ledger transaction: %w", err)
 	}
+	sqlStats.txs.Add(1)
+	tx := &ledgerTx{tx: sqlTx}
 	committed := false
 	defer func() {
 		if !committed {
-			if errRollback := tx.Rollback(); errRollback != nil && !errors.Is(errRollback, sql.ErrTxDone) {
+			if errRollback := sqlTx.Rollback(); errRollback != nil && !errors.Is(errRollback, sql.ErrTxDone) {
 				logrus.Errorf("roll back ledger transaction: %v", errRollback)
 			}
 		}
@@ -439,7 +517,7 @@ func withLedger(path string, mutate bool, fn func(*Ledger) error) error {
 	if mutate {
 		before = ledgerRows(working)
 	}
-	working.store = &ledgerTx{tx: tx}
+	working.store = tx
 	if err = fn(working); err != nil {
 		return err
 	}
@@ -457,11 +535,154 @@ func withLedger(path string, mutate bool, fn func(*Ledger) error) error {
 			return err
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = sqlTx.Commit(); err != nil {
 		return fmt.Errorf("commit ledger: %w", err)
 	}
 	committed = true
+	// Cold administration used the same pinned writer, so data_version does not
+	// change. Invalidate explicitly for other in-process callers.
+	h.working = nil
 	return nil
+}
+
+// ---- Schema migration ----
+
+// migrateLedgerV2 upgrades a v1 ledger in place and returns the resulting
+// version. Openers serialize on an exclusive flock of the (private) parent
+// directory, so only one of them takes the backup and migrates; the others
+// then see version 2. The migration itself is one BEGIN IMMEDIATE
+// transaction that also excludes any process not using the directory lock.
+func migrateLedgerV2(path string, write *sql.DB) (int, error) {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if errClose := dir.Close(); errClose != nil {
+			logrus.Errorf("close ledger directory: %v", errClose)
+		}
+	}()
+	// Closing dir releases the lock. A directory flock never interferes with
+	// SQLite's own POSIX locks on the database file.
+	if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		return 0, fmt.Errorf("lock ledger directory: %w", err)
+	}
+	var version int
+	if err = write.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return 0, err
+	}
+	if version != 1 {
+		return version, nil
+	}
+	backup, err := backupLedger(path, write, "v2")
+	if err != nil {
+		return 0, err
+	}
+	logrus.Infof("tenant ledger: backed up schema v1 to %s before migrating to v2", backup)
+	tx, err := write.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if errRollback := tx.Rollback(); errRollback != nil && !errors.Is(errRollback, sql.ErrTxDone) {
+			logrus.Errorf("roll back ledger migration: %v", errRollback)
+		}
+	}()
+	if err = tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return 0, err
+	}
+	if version != 1 {
+		return version, nil
+	}
+	if err = applyV2Migration(tx); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return 2, nil
+}
+
+// applyV2Migration is idempotent: it adds the scope column and index only when
+// missing, fills every missing or stale scope in Go, then sets the version last.
+func applyV2Migration(tx *sql.Tx) error {
+	var hasScope int
+	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('api_keys') WHERE name = 'scope'`).Scan(&hasScope); err != nil {
+		return err
+	}
+	if hasScope == 0 {
+		if _, err := tx.Exec(`ALTER TABLE api_keys ADD COLUMN scope TEXT`); err != nil {
+			return err
+		}
+	}
+	if err := backfillKeyScopes(tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS api_keys_scope ON api_keys (scope)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`PRAGMA user_version = 2`)
+	return err
+}
+
+// backfillKeyScopes sets scope = keyScope(hash) wherever it differs.
+func backfillKeyScopes(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT hash, scope FROM api_keys`)
+	if err != nil {
+		return err
+	}
+	stale := []string{}
+	for rows.Next() {
+		var hash string
+		var scope sql.NullString
+		if err = rows.Scan(&hash, &scope); err != nil {
+			closeRows(rows)
+			return err
+		}
+		if !scope.Valid || scope.String != keyScope(hash) {
+			stale = append(stale, hash)
+		}
+	}
+	err = rows.Err()
+	closeRows(rows)
+	if err != nil {
+		return err
+	}
+	for _, hash := range stale {
+		if _, err = tx.Exec(`UPDATE api_keys SET scope = ? WHERE hash = ?`, keyScope(hash), hash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backupLedger writes a consistent VACUUM INTO copy named
+// <db>.pre-<tag>-<UTC timestamp>, mode 0600. It never overwrites a file: the
+// target is created exclusively (VACUUM INTO accepts an empty file).
+func backupLedger(path string, db *sql.DB, tag string) (string, error) {
+	name := fmt.Sprintf("%s.pre-%s-%s", path, tag, ledgerNow().UTC().Format("20060102T150405.000000000Z"))
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", fmt.Errorf("create ledger backup: %w", err)
+	}
+	if err = f.Close(); err != nil {
+		return "", err
+	}
+	if _, err = db.Exec(`VACUUM INTO ?`, name); err != nil {
+		return "", fmt.Errorf("back up ledger: %w", err)
+	}
+	if err = os.Chmod(name, 0600); err != nil {
+		return "", err
+	}
+	f, err = os.Open(name)
+	if err != nil {
+		return "", err
+	}
+	errSync := f.Sync()
+	if errClose := f.Close(); errSync == nil {
+		errSync = errClose
+	}
+	return name, errSync
 }
 
 // ---- Small state: table specs, load, and row diff ----
@@ -469,7 +690,8 @@ func withLedger(path string, mutate bool, fn func(*Ledger) error) error {
 type rowSet map[string][]any
 
 // stateTable describes one normalized state table. Columns are typed 's'
-// (TEXT) or 'i' (INTEGER); the first pk columns form the primary key.
+// (TEXT), 'n' (nullable TEXT, NULL loads as "") or 'i' (INTEGER); the first
+// pk columns form the primary key.
 type stateTable struct {
 	name  string
 	cols  []string
@@ -547,13 +769,17 @@ var stateTables = []stateTable{
 				}
 			}
 		}},
-	{name: "api_keys", cols: []string{"hash", "user_id", "label", "revoked"}, types: "sssi", pk: 1,
+	{name: "api_keys", cols: []string{"hash", "user_id", "label", "revoked", "scope"}, types: "sssin", pk: 1,
 		load: func(l *Ledger, v []any) {
-			l.Keys[sv(v[0])] = Key{User: sv(v[1]), Label: sv(v[2]), Revoked: iv(v[3]) != 0}
+			l.Keys[sv(v[0])] = Key{User: sv(v[1]), Label: sv(v[2]), Revoked: iv(v[3]) != 0, scope: sv(v[4])}
 		},
 		dump: func(l *Ledger, emit func(...any)) {
 			for h, k := range l.Keys {
-				emit(h, k.User, k.Label, bv(k.Revoked))
+				scope := k.scope
+				if scope == "" {
+					scope = keyScope(h)
+				}
+				emit(h, k.User, k.Label, bv(k.Revoked), scope)
 			}
 		}},
 	{name: "account_aliases", cols: []string{"name", "provider", "auth_id"}, types: "sss", pk: 1,
@@ -599,15 +825,6 @@ var stateTables = []stateTable{
 				for id, yes := range members {
 					emit(pool, id, bv(yes))
 				}
-			}
-		}},
-	{name: "quota_reset_audit", cols: []string{"id", "at", "resource", "pool", "provider", "auth_id", "reason"}, types: "isssss" + "s", pk: 1,
-		load: func(l *Ledger, v []any) {
-			l.ResetAudit = append(l.ResetAudit, QuotaResetAudit{Timestamp: parseLedgerTime(sv(v[1])), Resource: sv(v[2]), Pool: sv(v[3]), Provider: sv(v[4]), AuthID: sv(v[5]), Reason: sv(v[6])})
-		},
-		dump: func(l *Ledger, emit func(...any)) {
-			for i, a := range l.ResetAudit {
-				emit(int64(i+1), formatLedgerTime(a.Timestamp), a.Resource, a.Pool, a.Provider, a.AuthID, a.Reason)
 			}
 		}},
 	{name: "pool_windows", cols: []string{"pool", "start", "window_seconds", "consumed"}, types: "siii", pk: 1,
@@ -863,9 +1080,12 @@ func loadLedgerState(q interface {
 		ptrs := make([]any, len(t.cols))
 		for rows.Next() {
 			for i := range t.types {
-				if t.types[i] == 'i' {
+				switch t.types[i] {
+				case 'i':
 					ptrs[i] = new(int64)
-				} else {
+				case 'n':
+					ptrs[i] = new(sql.NullString)
+				default:
 					ptrs[i] = new(string)
 				}
 			}
@@ -879,6 +1099,8 @@ func loadLedgerState(q interface {
 					values[i] = *v
 				case *string:
 					values[i] = *v
+				case *sql.NullString:
+					values[i] = v.String
 				}
 			}
 			t.load(l, values)
@@ -924,7 +1146,7 @@ func sameRow(a, b []any) bool {
 }
 
 // persistState writes only the rows that differ between before and after.
-func persistState(tx *sql.Tx, before, after map[string]rowSet) error {
+func persistState(tx *ledgerTx, before, after map[string]rowSet) error {
 	for i := len(stateTables) - 1; i >= 0; i-- {
 		t := stateTables[i]
 		where := make([]string, t.pk)
@@ -974,6 +1196,9 @@ type usageKey struct{ attempt, record string }
 type ledgerStage struct {
 	attempts map[string]Debit
 	usage    map[usageKey]UsageMetric
+	// audit holds reset audit rows only for ledgers without a transaction
+	// (unit tests, creation and migration); see appendResetAudit.
+	audit []QuotaResetAudit
 }
 
 func (s ledgerStage) clone() ledgerStage {
@@ -985,6 +1210,7 @@ func (s ledgerStage) clone() ledgerStage {
 			out.attempts[id] = d
 		}
 	}
+	out.audit = append([]QuotaResetAudit(nil), s.audit...)
 	if s.usage != nil {
 		out.usage = make(map[usageKey]UsageMetric, len(s.usage))
 		for k, m := range s.usage {
@@ -1009,14 +1235,14 @@ func (l *Ledger) storedAttempt(id string) (Debit, bool, error) {
 		return Debit{}, false, nil
 	}
 	var d Debit
-	err := scanAttempt(l.store.tx.QueryRow(`SELECT `+attemptCols+` FROM attempts WHERE attempt_id = ?`, id), &d)
+	err := scanAttempt(l.store.QueryRow(`SELECT `+attemptCols+` FROM attempts WHERE attempt_id = ?`, id), &d)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Debit{}, false, nil
 	}
 	if err != nil {
 		return Debit{}, false, fmt.Errorf("read attempt: %w", err)
 	}
-	rows, err := l.store.tx.Query(`SELECT request_id FROM attempt_events WHERE attempt_id = ?`, id)
+	rows, err := l.store.Query(`SELECT request_id FROM attempt_events WHERE attempt_id = ?`, id)
 	if err != nil {
 		return Debit{}, false, fmt.Errorf("read attempt events: %w", err)
 	}
@@ -1051,7 +1277,7 @@ func (l *Ledger) hasAttempt(id string) (bool, error) {
 		return false, nil
 	}
 	var one int
-	err := l.store.tx.QueryRow(`SELECT 1 FROM attempts WHERE attempt_id = ?`, id).Scan(&one)
+	err := l.store.QueryRow(`SELECT 1 FROM attempts WHERE attempt_id = ?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1078,7 +1304,7 @@ func (l *Ledger) hasUsage(attemptID, recordID string) (bool, error) {
 		return false, nil
 	}
 	var one int
-	err := l.store.tx.QueryRow(`SELECT 1 FROM usage_records WHERE attempt_id = ? AND record_id = ?`, attemptID, recordID).Scan(&one)
+	err := l.store.QueryRow(`SELECT 1 FROM usage_records WHERE attempt_id = ? AND record_id = ?`, attemptID, recordID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1110,7 +1336,7 @@ func nullText(p *string) any {
 }
 
 // flushStage writes staged history and maintains rollups in the same transaction.
-func flushStage(tx *sql.Tx, l *Ledger) error {
+func flushStage(tx *ledgerTx, l *Ledger) error {
 	sink := &sqlRollupSink{tx: tx}
 	for _, id := range sortedKeys(l.stage.attempts) {
 		d := l.stage.attempts[id]
@@ -1160,10 +1386,59 @@ func flushStage(tx *sql.Tx, l *Ledger) error {
 			}
 		}
 	}
+	for _, a := range l.stage.audit {
+		if err := insertResetAudit(tx, a); err != nil {
+			return err
+		}
+	}
 	return sink.flush()
 }
 
-func insertUsage(tx *sql.Tx, m UsageMetric) (bool, error) {
+func insertResetAudit(tx *ledgerTx, a QuotaResetAudit) error {
+	if _, err := tx.Exec(`INSERT INTO quota_reset_audit (at, resource, pool, provider, auth_id, reason) VALUES (?, ?, ?, ?, ?, ?)`,
+		formatLedgerTime(a.Timestamp), a.Resource, a.Pool, a.Provider, a.AuthID, a.Reason); err != nil {
+		return fmt.Errorf("write quota reset audit: %w", err)
+	}
+	return nil
+}
+
+// appendResetAudit inserts directly in the open transaction; ledgers without
+// one (unit tests, creation) stage the row instead.
+func appendResetAudit(l *Ledger, a QuotaResetAudit) error {
+	if l.store != nil {
+		return insertResetAudit(l.store, a)
+	}
+	l.stage.audit = append(l.stage.audit, a)
+	return nil
+}
+
+// resetAudit returns committed reset audit rows in insertion order, followed
+// by any staged rows.
+func (l *Ledger) resetAudit() ([]QuotaResetAudit, error) {
+	out := []QuotaResetAudit{}
+	if l.store != nil {
+		rows, err := l.store.Query(`SELECT at, resource, pool, provider, auth_id, reason FROM quota_reset_audit ORDER BY id`)
+		if err != nil {
+			return nil, fmt.Errorf("read quota reset audit: %w", err)
+		}
+		defer closeRows(rows)
+		for rows.Next() {
+			var a QuotaResetAudit
+			var at string
+			if err = rows.Scan(&at, &a.Resource, &a.Pool, &a.Provider, &a.AuthID, &a.Reason); err != nil {
+				return nil, err
+			}
+			a.Timestamp = parseLedgerTime(at)
+			out = append(out, a)
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return append(out, l.stage.audit...), nil
+}
+
+func insertUsage(tx *ledgerTx, m UsageMetric) (bool, error) {
 	reported, err := json.Marshal(m.Reported)
 	if err != nil {
 		return false, err
@@ -1231,7 +1506,7 @@ func (l *Ledger) eachUsage(fn func(UsageMetric) error) error {
 	}
 	sort.Slice(staged, func(i, j int) bool { return usageLess(staged[i], staged[j]) })
 	if l.store != nil {
-		rows, err := l.store.tx.Query(`SELECT ` + usageCols + ` FROM usage_records ORDER BY requested_at, attempt_id, record_id`)
+		rows, err := l.store.Query(`SELECT ` + usageCols + ` FROM usage_records ORDER BY requested_at, attempt_id, record_id`)
 		if err != nil {
 			return fmt.Errorf("read usage records: %w", err)
 		}
@@ -1365,13 +1640,14 @@ func buildLedger(path string, l *Ledger) (err error) {
 		}
 	}()
 	db.SetMaxOpenConns(1)
-	tx, err := db.Begin()
+	sqlTx, err := db.Begin()
 	if err != nil {
 		return err
 	}
+	tx := &ledgerTx{tx: sqlTx}
 	defer func() {
 		if err != nil {
-			if errRollback := tx.Rollback(); errRollback != nil && !errors.Is(errRollback, sql.ErrTxDone) {
+			if errRollback := sqlTx.Rollback(); errRollback != nil && !errors.Is(errRollback, sql.ErrTxDone) {
 				logrus.Errorf("roll back ledger creation: %v", errRollback)
 			}
 		}
@@ -1382,7 +1658,7 @@ func buildLedger(path string, l *Ledger) (err error) {
 	if err = persistState(tx, ledgerRows(emptyLedger()), ledgerRows(l)); err != nil {
 		return err
 	}
-	l.store = &ledgerTx{tx: tx}
+	l.store = tx
 	defer func() { l.store = nil }()
 	if err = flushStage(tx, l); err != nil {
 		return err
@@ -1395,14 +1671,15 @@ func buildLedger(path string, l *Ledger) (err error) {
 	if _, err = tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, ledgerSchemaVersion)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return sqlTx.Commit()
 }
 
 // legacyLedger is the former whole-file JSON format, including history.
 type legacyLedger struct {
 	Ledger
-	Debits  map[string]Debit       `json:"debits"`
-	Metrics map[string]UsageMetric `json:"metrics"`
+	ResetAudit []QuotaResetAudit      `json:"reset_audit,omitempty"`
+	Debits     map[string]Debit       `json:"debits"`
+	Metrics    map[string]UsageMetric `json:"metrics"`
 }
 
 type migrationCounts struct {
@@ -1444,6 +1721,9 @@ func migrateJSON(target string, sources []string) (migrationCounts, error) {
 		}
 		state := cloneLedger(&legacy.Ledger)
 		normalizeLedger(state)
+		// The reset audit is append-only history, like debits; keep the newest
+		// source's list, which already contains its predecessors' entries.
+		out.stage.audit = append([]QuotaResetAudit(nil), legacy.ResetAudit...)
 		state.stage = out.stage
 		out = state
 	}

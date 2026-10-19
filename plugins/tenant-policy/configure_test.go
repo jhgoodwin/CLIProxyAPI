@@ -195,8 +195,7 @@ func TestConfigureReloadPublishesCompleteSnapshotsAndPreservesQuota(t *testing.T
 		l.NamedPools["obsolete"] = NamedPoolSnapshot{Provider: "old", AccountSelectors: []string{"*"}}
 		l.PoolMembers["named"] = map[string]bool{"account": true}
 		l.Accounts["team-one"] = AccountAlias{Provider: "p", AuthID: "account"}
-		l.ResetAudit = []QuotaResetAudit{{Resource: "credits", Provider: "p", Reason: "retained"}}
-		return nil
+		return appendResetAudit(l, QuotaResetAudit{Resource: "credits", Provider: "p", Reason: "retained"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +237,7 @@ func TestConfigureReloadPublishesCompleteSnapshotsAndPreservesQuota(t *testing.T
 	}
 	if err := withLedger(c.State, false, func(l *Ledger) error {
 		want := map[string]NamedPoolSnapshot{"named": {Provider: "p", AccountSelectors: []string{"team-*"}}}
-		if !reflect.DeepEqual(l.NamedPools, want) || !l.PoolMembers["named"]["account"] || l.Accounts["team-one"].AuthID != "account" || len(l.ResetAudit) != 1 || l.ResetAudit[0].Reason != "retained" {
+		if !reflect.DeepEqual(l.NamedPools, want) || !l.PoolMembers["named"]["account"] || l.Accounts["team-one"].AuthID != "account" || len(testResetAudit(t, l)) != 1 || testResetAudit(t, l)[0].Reason != "retained" {
 			t.Fatalf("reload lost pool/reset state: %#v", l)
 		}
 		return nil

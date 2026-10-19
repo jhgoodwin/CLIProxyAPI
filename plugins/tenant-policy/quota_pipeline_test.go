@@ -198,8 +198,8 @@ func TestQuotaResetSelectionAndValidationAreAtomic(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(l.ResetAudit) != 1 || l.ResetAudit[0].AuthID != "auth-a" || l.ResetAudit[0].Pool != "shared" {
-						t.Fatalf("wrong audit: %#v", l.ResetAudit)
+					if audit := testResetAudit(t, l); len(audit) != 1 || audit[0].AuthID != "auth-a" || audit[0].Pool != "shared" {
+						t.Fatalf("wrong audit: %#v", audit)
 					}
 					if !reflect.DeepEqual(l.CreditPools["codex"].Accounts["auth-b"], before.CreditPools["codex"].Accounts["auth-b"]) || !reflect.DeepEqual(l.ReportedPools["codex"].Accounts["auth-private"], before.ReportedPools["codex"].Accounts["auth-private"]) {
 						t.Fatal("unselected state changed")

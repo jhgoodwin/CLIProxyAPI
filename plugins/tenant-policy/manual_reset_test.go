@@ -26,8 +26,8 @@ func TestResetQuotaCreditsSelectedAccount(t *testing.T) {
 	if a.Remaining != "60" || a.Capacity != "60" || a.PendingUser != "" || len(a.Users) != 0 {
 		t.Fatalf("selected credit account was not reset correctly: %#v", a)
 	}
-	if b.PendingUser != "bob" || b.Users["bob"] != "50" || len(l.ResetAudit) != 1 || l.ResetAudit[0].AuthID != "a" {
-		t.Fatalf("unselected account or audit changed incorrectly: account=%#v audit=%#v", b, l.ResetAudit)
+	if b.PendingUser != "bob" || b.Users["bob"] != "50" || len(testResetAudit(t, l)) != 1 || testResetAudit(t, l)[0].AuthID != "a" {
+		t.Fatalf("unselected account or audit changed incorrectly: account=%#v audit=%#v", b, testResetAudit(t, l))
 	}
 }
 
@@ -73,8 +73,8 @@ func TestResetQuotaCreditsObserveAliasEstablishesBaseline(t *testing.T) {
 	if !a.ObservedAt.Equal(now) || a.Capacity != "62500" || a.Remaining != "62500" || a.PendingUser != "" || len(a.Users) != 0 {
 		t.Fatalf("latest credits observation was not established as baseline: %#v", a)
 	}
-	if len(l.ResetAudit) != 1 || l.ResetAudit[0].AuthID != "auth-1" {
-		t.Fatalf("reset audit did not resolve account alias: %#v", l.ResetAudit)
+	if audit := testResetAudit(t, l); len(audit) != 1 || audit[0].AuthID != "auth-1" {
+		t.Fatalf("reset audit did not resolve account alias: %#v", audit)
 	}
 }
 
@@ -110,15 +110,15 @@ func TestResetQuotaCreditsNamedPoolSelectsOnlyCurrentAliases(t *testing.T) {
 	if private.Capacity != "300" || private.Remaining != "250" || private.PendingUser != "carol" || private.Users["carol"] != "50" {
 		t.Fatalf("private account was changed by shared pool reset: %#v", private)
 	}
-	if len(l.ResetAudit) != 1 || l.ResetAudit[0].Pool != "shared" || l.ResetAudit[0].Provider != "codex" {
-		t.Fatalf("named pool reset audit is incorrect: %#v", l.ResetAudit)
+	if audit := testResetAudit(t, l); len(audit) != 1 || audit[0].Pool != "shared" || audit[0].Provider != "codex" {
+		t.Fatalf("named pool reset audit is incorrect: %#v", audit)
 	}
 
 	before := cloneLedger(l)
 	if err := resetQuota(l, []string{"credits", "shared", "private reset", "codex_private_c"}); err == nil {
 		t.Fatal("expected reset of account outside named pool to fail")
 	}
-	if !reflect.DeepEqual(l.CreditPools, before.CreditPools) || !reflect.DeepEqual(l.ResetAudit, before.ResetAudit) {
+	if !reflect.DeepEqual(l.CreditPools, before.CreditPools) || !reflect.DeepEqual(testResetAudit(t, l), testResetAudit(t, before)) {
 		t.Fatal("rejected outside-pool reset partially changed quota or audit")
 	}
 }
@@ -164,7 +164,7 @@ func TestResetQuotaRenewingUsesLatestSeedAndPreservesAccounting(t *testing.T) {
 	if a.ObservedAt != now || a.PendingUser != "" || w.Remaining != 80 || w.Capacity != 100 || w.ResetAt != resetAt || len(w.Users) != 0 {
 		t.Fatalf("latest renewing observation was not retained as reset baseline: account=%#v window=%#v", a, w)
 	}
-	if !reflect.DeepEqual(l.Users, usersBefore) || !reflect.DeepEqual(l.Keys, keysBefore) || !reflect.DeepEqual(l.stage, historyBefore) {
+	if !reflect.DeepEqual(l.Users, usersBefore) || !reflect.DeepEqual(l.Keys, keysBefore) || !reflect.DeepEqual(l.stage.attempts, historyBefore.attempts) || !reflect.DeepEqual(l.stage.usage, historyBefore.usage) {
 		t.Fatal("quota reset modified USD accounting, keys, debits, or metrics")
 	}
 }
@@ -186,7 +186,7 @@ func TestResetQuotaRejectsUnknownAndStaleWithoutMutation(t *testing.T) {
 		t.Fatal("expected stale observation error")
 	}
 	a := l.CreditPools["codex"].Accounts["stale"]
-	if a.PendingUser != "alice" || a.Users["alice"] != "60" || len(l.ResetAudit) != 0 {
-		t.Fatalf("failed reset partially mutated state: account=%#v audit=%#v", a, l.ResetAudit)
+	if a.PendingUser != "alice" || a.Users["alice"] != "60" || len(testResetAudit(t, l)) != 0 {
+		t.Fatalf("failed reset partially mutated state: account=%#v audit=%#v", a, testResetAudit(t, l))
 	}
 }

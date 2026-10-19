@@ -70,8 +70,12 @@ func resetQuotaWorking(l *Ledger, args []string) error {
 	if err := validateQuotaResetRecords(l, target, ids, now); err != nil {
 		return err
 	}
+	// The audit row is the last write; a failure before it leaves no row, and
+	// a failure after it rolls back the whole transaction.
+	if err := appendResetAudit(l, QuotaResetAudit{Timestamp: now, Resource: target.resource, Provider: target.provider, Pool: target.pool, AuthID: target.authID, Reason: target.reason}); err != nil {
+		return err
+	}
 	applyQuotaReset(l, target, ids)
-	l.ResetAudit = append(l.ResetAudit, QuotaResetAudit{Timestamp: now, Resource: target.resource, Provider: target.provider, Pool: target.pool, AuthID: target.authID, Reason: target.reason})
 	return nil
 }
 

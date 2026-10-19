@@ -17,7 +17,7 @@ import (
 
 func runCLI(args []string) error {
 	if len(args) < 3 || args[0] != "--state" {
-		return errors.New("usage: tenant-policy --state /absolute/path init|migrate-json|account-set|user-set|user-share|user-credit-share|quota-observe|credits-observe|quota-reset|user-disable|user-enable|user-clear-overage|key-create|key-list|key-label|key-revoke|metrics-export|dashboard|status")
+		return errors.New("usage: tenant-policy --state /absolute/path init|migrate-json|account-set|user-set|user-share|user-credit-share|quota-observe|credits-observe|quota-reset|user-disable|user-enable|user-clear-overage|key-create|key-list|key-label|key-revoke|metrics-export|dashboard|status|quota-audit")
 	}
 	path := args[1]
 	if !filepath.IsAbs(path) {
@@ -54,7 +54,7 @@ func runCLI(args []string) error {
 		return nil
 	}
 	var createdToken string
-	readOnly := cmd == "status" || cmd == "key-list"
+	readOnly := cmd == "status" || cmd == "key-list" || cmd == "quota-audit"
 	err := withLedger(path, !readOnly, func(l *Ledger) error {
 		switch cmd {
 		case "account-set":
@@ -201,6 +201,15 @@ func runCLI(args []string) error {
 			k.Revoked = true
 			l.Keys[a[0]] = k
 			return nil
+		case "quota-audit":
+			if len(a) != 0 {
+				return errors.New("usage: quota-audit")
+			}
+			audit, err := l.resetAudit()
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(audit)
 		case "status":
 			if len(a) != 0 {
 				return errors.New("usage: status")
