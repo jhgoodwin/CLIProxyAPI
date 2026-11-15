@@ -72,6 +72,11 @@ func (a *requiredPolicyAccess) Authenticate(ctx context.Context, req *http.Reque
 		// Identity mode authenticates tenants without billing hooks, so registered native plugin routes qualify too.
 		supported = identityAPIPath(req.Method, path) || a.host.hasNativeRouteMethod(req.Method, path)
 	}
+	// The masked quota summary is read-only and never executes upstream, so
+	// authenticated tenants may read it in every policy mode.
+	if req.Method == http.MethodGet && path == "/v1/quota" {
+		supported = true
+	}
 	if homeEnabled || !supported || (!identity && req.Header.Get("Upgrade") != "") {
 		return nil, sdkaccess.NewInternalAuthError("endpoint unavailable with required request policy", nil)
 	}

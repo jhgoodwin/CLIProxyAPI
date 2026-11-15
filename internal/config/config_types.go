@@ -701,6 +701,9 @@ func (k ClaudeKey) GetProxyURL() string { return k.ProxyURL }
 
 // ClaudeModel describes a mapping between an alias and the actual upstream model name.
 type ClaudeModel struct {
+	// Operations explicitly declares supported operations; omitted means unknown.
+	Operations []string `yaml:"operations,omitempty" json:"operations,omitempty"`
+
 	// Name is the upstream model identifier used when issuing requests.
 	Name string `yaml:"name" json:"name"`
 
@@ -724,6 +727,8 @@ type ClaudeModel struct {
 	// Thinking configures the thinking/reasoning capability for this model.
 	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
 }
+
+func (m ClaudeModel) GetOperations() []string { return m.Operations }
 
 func (m ClaudeModel) GetName() string { return m.Name }
 
@@ -801,6 +806,9 @@ func (k CodexKey) GetProxyURL() string { return k.ProxyURL }
 
 // CodexModel describes a mapping between an alias and the actual upstream model name.
 type CodexModel struct {
+	// Operations explicitly declares supported operations; omitted means unknown.
+	Operations []string `yaml:"operations,omitempty" json:"operations,omitempty"`
+
 	// Name is the upstream model identifier used when issuing requests.
 	Name string `yaml:"name" json:"name"`
 
@@ -830,6 +838,8 @@ type CodexModel struct {
 	// Thinking configures the thinking/reasoning capability for this model.
 	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
 }
+
+func (m CodexModel) GetOperations() []string { return m.Operations }
 
 func (m CodexModel) GetName() string { return m.Name }
 
@@ -908,6 +918,9 @@ func (k GeminiKey) GetProxyURL() string { return k.ProxyURL }
 
 // GeminiModel describes a mapping between an alias and the actual upstream model name.
 type GeminiModel struct {
+	// Operations explicitly declares supported operations; omitted means unknown.
+	Operations []string `yaml:"operations,omitempty" json:"operations,omitempty"`
+
 	// Name is the upstream model identifier used when issuing requests.
 	Name string `yaml:"name" json:"name"`
 
@@ -930,6 +943,8 @@ type GeminiModel struct {
 	// Thinking configures the thinking/reasoning capability for this model.
 	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
 }
+
+func (m GeminiModel) GetOperations() []string { return m.Operations }
 
 func (m GeminiModel) GetName() string { return m.Name }
 
@@ -1001,6 +1016,9 @@ type OpenAICompatibilityAPIKey struct {
 // OpenAICompatibilityModel represents a model configuration for OpenAI compatibility,
 // including the actual model name and its alias for API routing.
 type OpenAICompatibilityModel struct {
+	// Operations explicitly declares supported operations; omitted means unknown.
+	Operations []string `yaml:"operations,omitempty" json:"operations,omitempty"`
+
 	// Name is the actual model name used by the external provider.
 	Name string `yaml:"name" json:"name"`
 
@@ -1038,6 +1056,8 @@ type OpenAICompatibilityModel struct {
 	// If nil, the model defaults to level-based reasoning with levels ["low", "medium", "high"].
 	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
 }
+
+func (m OpenAICompatibilityModel) GetOperations() []string { return m.Operations }
 
 func (m OpenAICompatibilityModel) GetName() string { return m.Name }
 

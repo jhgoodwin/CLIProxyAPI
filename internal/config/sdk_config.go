@@ -7,10 +7,14 @@ package config
 import (
 	"math"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/modelcatalogconfig"
 )
 
 // SDKConfig represents the application's configuration, loaded from a YAML file.
 type SDKConfig struct {
+	// ModelCatalogOverrides is a validated metadata-only snapshot, not raw plugin config.
+	ModelCatalogOverrides *modelcatalogconfig.Config `yaml:"-" json:"-"`
 	// Files configures the shared OpenAI/Anthropic durable image store.
 	Files FilesConfig `yaml:"files" json:"files"`
 
@@ -120,6 +124,10 @@ func (c *SDKConfig) TLSHandshakeTimeout() time.Duration {
 
 // ClientConfig configures client-facing compatibility behavior.
 type ClientConfig struct {
+	// ModelListCapabilities exposes established capability facts on OpenAI /v1/models only.
+	// Default false preserves the existing model-list response.
+	ModelListCapabilities bool `yaml:"model-list-capabilities" json:"model-list-capabilities"`
+
 	Codex CodexClientConfig `yaml:"codex" json:"codex"`
 }
 

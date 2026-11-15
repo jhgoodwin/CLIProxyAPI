@@ -45,8 +45,16 @@ type ModelInfo struct {
 	MetadataModelID string `json:"-"`
 	// ExplicitThinking indicates thinking/reasoning configuration was explicitly configured for this model.
 	ExplicitThinking bool `json:"-"`
+	// SyntheticThinking marks runtime compatibility defaults, not discovery evidence.
+	SyntheticThinking bool `json:"-"`
+	// DiscoveryMetadata retains established source capabilities separately from runtime values.
+	DiscoveryMetadata *DiscoveryMetadata `json:"-"`
 	// ExplicitInputModalities indicates input modalities were explicitly configured for this model.
 	ExplicitInputModalities bool `json:"-"`
+	// ExplicitOperations and ExplicitOutputModalities distinguish administrator
+	// declarations from inherited catalog fields.
+	ExplicitOperations       bool `json:"-"`
+	ExplicitOutputModalities bool `json:"-"`
 	// Object type for the model (typically "model")
 	Object string `json:"object"`
 	// Created timestamp when the model was created
@@ -67,6 +75,9 @@ type ModelInfo struct {
 	InputTokenLimit int `json:"inputTokenLimit,omitempty"`
 	// OutputTokenLimit is the maximum output token limit
 	OutputTokenLimit int `json:"outputTokenLimit,omitempty"`
+	// Operations lists explicitly established model operations; nil means unknown.
+	// Operation support must not be inferred from model names or provider families.
+	Operations []string `json:"operations,omitempty"`
 	// SupportedGenerationMethods lists supported generation methods
 	SupportedGenerationMethods []string `json:"supportedGenerationMethods,omitempty"`
 	// ContextLength is the context window size
@@ -815,6 +826,7 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 		return nil
 	}
 	copyModel := *model
+	copyModel.DiscoveryMetadata = cloneDiscoveryMetadata(model.DiscoveryMetadata)
 	if model.NativeCapabilities != nil {
 		copyCapabilities := *model.NativeCapabilities
 		if model.NativeCapabilities.WebSearch != nil {
@@ -822,6 +834,9 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 			copyCapabilities.WebSearch = &webSearch
 		}
 		copyModel.NativeCapabilities = &copyCapabilities
+	}
+	if model.Operations != nil {
+		copyModel.Operations = append([]string{}, model.Operations...)
 	}
 	if len(model.SupportedGenerationMethods) > 0 {
 		copyModel.SupportedGenerationMethods = append([]string(nil), model.SupportedGenerationMethods...)

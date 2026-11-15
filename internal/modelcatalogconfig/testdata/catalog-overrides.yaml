@@ -1,0 +1,95 @@
+enabled: true
+capabilities:
+  cerebras/qwen-3.8-27b:
+    context_window: 65536
+    input_modalities:
+    - text
+    - image
+    max_output_tokens: 32768
+    output_modalities:
+    - text
+    reasoning:
+      can_disable: true
+      effort_levels:
+      - none
+      - low
+      - medium
+      - high
+      supported: true
+  cerebras/gpt-oss-120b:
+    context_window: 65536
+    input_modalities:
+    - text
+    max_output_tokens: 32768
+    output_modalities:
+    - text
+    reasoning:
+      effort_levels:
+      - low
+      - medium
+      - high
+      supported: true
+  groq/qwen/qwen3.8-27b:
+    context_window: 131072
+    input_modalities:
+    - text
+    - image
+    max_output_tokens: 16384
+    output_modalities:
+    - text
+    reasoning:
+      can_disable: true
+      effort_levels:
+      - none
+      - default
+      - low
+      - medium
+      - high
+      supported: true
+  groq/openai/gpt-oss-120b:
+    context_window: 131072
+    input_modalities:
+    - text
+    max_output_tokens: 65536
+    output_modalities:
+    - text
+    reasoning:
+      effort_levels:
+      - low
+      - medium
+      - high
+      supported: true
+  nvidia/meta/llama-3.2-90b-vision-instruct:
+    context_window: 131072
+    input_modalities:
+    - text
+    - image
+    max_output_tokens: 4096
+    output_modalities:
+    - text
+    reasoning:
+      supported: false
+  nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:
+    context_window: 256000
+    input_modalities:
+    - text
+    - image
+    - video
+    - audio
+    max_output_tokens: 65536
+    output_modalities:
+    - text
+    reasoning:
+      can_disable: true
+      supported: true
+  nvidia/01-ai/yi-large:
+    context_window: 32768
+    input_modalities:
+    - text
+    output_modalities:
+    - text
+    supported_parameters:
+    - temperature
+    - top_p
+    - max_tokens
+    - stream

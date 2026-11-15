@@ -156,6 +156,38 @@ func TestRequiredPolicyAuthenticatesConfiguredIdentityAndDeniesUnsupportedPaths(
 	}
 }
 
+func TestRequiredPolicyAllowsAuthenticatedQuotaSummaryInEveryMode(t *testing.T) {
+	calls := 0
+	record := requiredPolicyRecord("tenant-policy", passingPolicy())
+	record.plugin.Capabilities.FrontendAuthProvider = frontendAuthProviderFunc{identifier: "tenant", authenticate: func(_ context.Context, req pluginapi.FrontendAuthRequest) (pluginapi.FrontendAuthResponse, error) {
+		calls++
+		return pluginapi.FrontendAuthResponse{Authenticated: req.Headers.Get("Authorization") == "Bearer tenant-key", Principal: "tenant"}, nil
+	}}
+	h := newHostWithRecords(record)
+	requirePolicyConfig(h, "tenant-policy")
+	a := &requiredPolicyAccess{host: h}
+	for _, mode := range []string{"quota", "identity"} {
+		item := h.runtimeConfig.Plugins.Configs["tenant-policy"]
+		if err := yaml.Unmarshal([]byte("mode: "+mode+"\n"), &item.Raw); err != nil {
+			t.Fatal(err)
+		}
+		h.runtimeConfig.Plugins.Configs["tenant-policy"] = item
+		req := httptest.NewRequest(http.MethodGet, "/v1/quota", nil)
+		req.Header.Set("Authorization", "Bearer tenant-key")
+		if result, err := a.Authenticate(context.Background(), req); err != nil || result == nil || result.Principal != "tenant" {
+			t.Fatalf("%s: result=%#v err=%v", mode, result, err)
+		}
+		req.Header.Set("Authorization", "Bearer wrong")
+		if _, err := a.Authenticate(context.Background(), req); err == nil {
+			t.Fatalf("%s: invalid key accepted", mode)
+		}
+		before := calls
+		if _, err := a.Authenticate(context.Background(), httptest.NewRequest(http.MethodPost, "/v1/quota", nil)); err == nil || calls != before {
+			t.Fatalf("%s: POST /v1/quota reached authentication", mode)
+		}
+	}
+}
+
 func TestRequiredPolicyStaleFrontendManagerFailsClosedOnUnload(t *testing.T) {
 	h := newHostWithRecords(requiredPolicyRecord("tenant", passingPolicy()))
 	requirePolicyConfig(h, "tenant")

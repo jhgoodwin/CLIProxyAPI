@@ -314,6 +314,8 @@ requests:
 
 # Client-facing compatibility settings apply to both OAuth and API-key routes.
 client:
+  # Opt in to established capability facts on OpenAI /v1/models (not Codex client catalogs).
+  model-list-capabilities: false
   codex:
     # When false (default), only models that natively declare freeform apply_patch advertise it.
     # When true, non-template and bridged models supported by every routing executor also advertise "freeform".

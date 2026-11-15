@@ -18,6 +18,15 @@ plugins/*
 !plugins/tenant-policy/
 plugins/tenant-policy/*.so
 plugins/tenant-policy/*.h
+!plugins/chatjimmy/
+plugins/chatjimmy/*.so
+plugins/chatjimmy/*.h
+!plugins/model-catalog/
+plugins/model-catalog/*.so
+plugins/model-catalog/*.h
+!plugins/deepseek-tools/
+plugins/deepseek-tools/*.so
+plugins/deepseek-tools/*.h
 examples/plugin/bin/*
 
 # Storage backends
@@ -33,6 +42,8 @@ static/*
 /files/
 
 # Local deployment recovery and live acceptance artifacts
+/.source-sync-canary/
+/.source-sync-test-results.log
 /.anthropic-*
 /.dsh-native-smoke.mjs
 /.dsh-upgrade-*
@@ -50,6 +61,8 @@ docs/*
 !docs/codex-files-prototype.md
 !docs/files.md
 !docs/claude-files.md
+!docs/model-source-sync-design.md
+!docs/model-list-capabilities-v2.md
 AGENTS.md
 CLAUDE.md
 GEMINI.md

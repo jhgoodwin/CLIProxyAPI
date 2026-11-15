@@ -1229,6 +1229,7 @@ func validPlugin(plugin pluginapi.Plugin) bool {
 		caps.UsagePlugin != nil ||
 		caps.CommandLinePlugin != nil ||
 		caps.ManagementAPI != nil ||
+		caps.NativeAPI != nil ||
 		caps.QuotaProvider != nil
 }
 

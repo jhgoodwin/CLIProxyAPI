@@ -130,6 +130,7 @@ func pluginModelInfoToRegistryModelInfo(model pluginapi.ModelInfo) *registry.Mod
 		Description:                model.Description,
 		InputTokenLimit:            int(model.InputTokenLimit),
 		OutputTokenLimit:           int(model.OutputTokenLimit),
+		Operations:                 cloneStringSlice(model.Operations),
 		SupportedGenerationMethods: cloneStringSlice(model.SupportedGenerationMethods),
 		ContextLength:              int(model.ContextLength),
 		MaxCompletionTokens:        int(model.MaxCompletionTokens),
@@ -170,6 +171,7 @@ func registryModelInfoToPluginModelInfo(model *registry.ModelInfo) pluginapi.Mod
 		Description:                model.Description,
 		InputTokenLimit:            int64(model.InputTokenLimit),
 		OutputTokenLimit:           int64(model.OutputTokenLimit),
+		Operations:                 cloneStringSlice(model.Operations),
 		SupportedGenerationMethods: cloneStringSlice(model.SupportedGenerationMethods),
 		ContextLength:              int64(model.ContextLength),
 		MaxCompletionTokens:        int64(model.MaxCompletionTokens),
@@ -211,6 +213,7 @@ func cloneRegistryModels(in []*registry.ModelInfo) []*registry.ModelInfo {
 			continue
 		}
 		copyModel := *model
+		copyModel.Operations = cloneStringSlice(model.Operations)
 		copyModel.SupportedGenerationMethods = cloneStringSlice(model.SupportedGenerationMethods)
 		copyModel.SupportedParameters = cloneStringSlice(model.SupportedParameters)
 		copyModel.SupportedInputModalities = cloneStringSlice(model.SupportedInputModalities)

@@ -69,6 +69,9 @@ func (k VertexCompatKey) GetProxyURL() string { return k.ProxyURL }
 // VertexCompatModel represents a model configuration for Vertex compatibility,
 // including the actual model name and its alias for API routing.
 type VertexCompatModel struct {
+	// Operations explicitly declares supported operations; omitted means unknown.
+	Operations []string `yaml:"operations,omitempty" json:"operations,omitempty"`
+
 	// Name is the actual model name used by the external provider.
 	Name string `yaml:"name" json:"name"`
 
@@ -84,6 +87,8 @@ type VertexCompatModel struct {
 	// Thinking configures the thinking/reasoning capability for this model.
 	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
 }
+
+func (m VertexCompatModel) GetOperations() []string { return m.Operations }
 
 func (m VertexCompatModel) GetName() string        { return m.Name }
 func (m VertexCompatModel) GetAlias() string       { return m.Alias }

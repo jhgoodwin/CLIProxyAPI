@@ -7,6 +7,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -469,6 +470,23 @@ func (s *Service) registerResolvedModelsForAuthFenced(a *coreauth.Auth, fence mo
 		clone := *model
 		clone.ID = modelID
 		normalizedModels = append(normalizedModels, &clone)
+	}
+	// Registry keys collapse duplicate IDs within a credential. Coalesce alias
+	// pools before that loss, using intersection rather than selecting one route.
+	groups := make(map[string][]*ModelInfo)
+	for _, model := range normalizedModels {
+		groups[model.ID] = append(groups[model.ID], model)
+	}
+	coalesced := make(map[string]*registry.DiscoveryMetadata)
+	for id, routes := range groups {
+		if len(routes) > 1 {
+			coalesced[id] = registry.ConservativeDiscoveryMetadata(routes)
+		}
+	}
+	for _, model := range normalizedModels {
+		if metadata := coalesced[model.ID]; metadata != nil {
+			model.DiscoveryMetadata = metadata
+		}
 	}
 	if len(normalizedModels) == 0 {
 		s.unregisterModelsForAuthFenced(a, fence)

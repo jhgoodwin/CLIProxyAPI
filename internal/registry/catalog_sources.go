@@ -185,7 +185,10 @@ var generalCatalogUpdater = &catalogUpdater{
 var codexCatalogUpdater = &catalogUpdater{
 	fetch: catalogFetcher(embeddedCodexClientModelsJSON, codexClientModelsURLs, ValidateCodexClientModelsJSON),
 	publish: func(data []byte) ([]string, error) {
-		_, errLoad := loadCodexClientModelsFromBytes(data, "catalog")
+		changed, errLoad := loadCodexClientModelsFromBytes(data, "catalog")
+		if errLoad == nil && changed {
+			return []string{"codex"}, nil
+		}
 		return nil, errLoad
 	},
 }

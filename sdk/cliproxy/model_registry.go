@@ -1,6 +1,7 @@
 package cliproxy
 
 import (
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"maps"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -51,6 +52,8 @@ func SetGlobalModelRegistryHook(hook ModelRegistryHook) {
 // the lock order consistently auth-mutation before registry and prevents an
 // older computation from overwriting or removing a newer publication.
 type modelRegistrationFence struct {
+	service           *Service
+	config            *internalconfig.Config
 	registryEpoch     uint64
 	registrationEpoch uint64
 	prefix            string
@@ -84,11 +87,19 @@ func (f modelRegistrationFence) withAuth(a *coreauth.Auth) modelRegistrationFenc
 	}
 	next := newModelRegistrationFence(a)
 	next.registryEpoch = f.registryEpoch
+	next.service, next.config = f.service, f.config
 	return next
 }
 
 func (f modelRegistrationFence) publishModels(manager *coreauth.Manager, authID, providerKey string, models []*ModelInfo) bool {
 	publish := func() bool {
+		if f.service != nil {
+			f.service.cfgMu.RLock()
+			defer f.service.cfgMu.RUnlock()
+			if f.service.cfg != f.config {
+				return false
+			}
+		}
 		return GlobalModelRegistry().RegisterClientIfEpochCurrent(authID, providerKey, f.registryEpoch, models, func() bool { return true })
 	}
 	if manager == nil {
@@ -99,6 +110,13 @@ func (f modelRegistrationFence) publishModels(manager *coreauth.Manager, authID,
 
 func (f modelRegistrationFence) publishUnregister(manager *coreauth.Manager, authID string) bool {
 	publish := func() bool {
+		if f.service != nil {
+			f.service.cfgMu.RLock()
+			defer f.service.cfgMu.RUnlock()
+			if f.service.cfg != f.config {
+				return false
+			}
+		}
 		return GlobalModelRegistry().UnregisterClientIfEpochCurrent(authID, f.registryEpoch, func() bool { return true })
 	}
 	if manager == nil {

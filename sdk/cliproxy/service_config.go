@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/modelcatalogsync"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -151,13 +152,50 @@ func (s *Service) commitConfigUpdate(newCfg *config.Config) configCommit {
 		return configCommit{}
 	}
 
+	if errValidate := newCfg.ModelSourceSync.Validate(); errValidate != nil {
+		log.WithError(errValidate).Warn("rejected invalid model source synchronization configuration")
+		return configCommit{}
+	}
 	if errValidate := newCfg.Models.Validate(); errValidate != nil {
 		log.WithError(errValidate).Warn("rejected invalid model catalog sources")
 		return configCommit{}
 	}
+	// Synthesis is pure and happens before source/config locks. Config-owned
+	// workers whose stable IDs disappeared must stop at commit, not after runtime
+	// re-registration. Unchanged route keys retain cadence and failure backoff.
+	sourceAuths := make(map[string]*coreauth.Auth)
+	synthesized, errSynthesizeSources := synthesizer.NewConfigSynthesizer().Synthesize(&synthesizer.SynthesisContext{
+		Config: newCfg, Now: time.Now(), IDGenerator: synthesizer.NewStableIDGenerator(),
+	})
+	for _, auth := range synthesized {
+		sourceAuths[auth.ID] = auth
+	}
+	s.modelSourcesMu.Lock()
 	s.cfgMu.Lock()
 	s.cfg = newCfg
+	if s.modelSources != nil {
+		if newCfg.Home.Enabled {
+			s.modelSources.Clear()
+		} else {
+			s.modelSources.Reconcile(func(previous modelcatalogsync.Route) (modelcatalogsync.Route, bool) {
+				owner, ok := previous.Owner.(modelSourceOwner)
+				if !ok || owner.auth == nil {
+					return modelcatalogsync.Route{}, false
+				}
+				auth := owner.auth
+				if coreauth.IsConfigAPIKeyAuth(auth) {
+					if errSynthesizeSources != nil {
+						return modelcatalogsync.Route{}, false
+					}
+					auth = sourceAuths[auth.ID]
+				}
+				route, _, valid := modelSourceRoute(newCfg, auth, owner.provider)
+				return route, valid
+			})
+		}
+	}
 	s.cfgMu.Unlock()
+	s.modelSourcesMu.Unlock()
 	s.cancelStaleAntigravityProbes("")
 	s.configSequence++
 	registry.UpdateModelCatalogSources(newCfg.Models, newCfg.Home.Enabled)

@@ -104,6 +104,7 @@ const (
 	MethodHostHTTPCancel         = "host.http.cancel"
 	MethodHostHTTPStreamRead     = "host.http.stream_read"
 	MethodHostHTTPStreamClose    = "host.http.stream_close"
+	MethodHostModelsList         = "host.models.list"
 	MethodHostModelExecute       = "host.model.execute"
 	MethodHostModelExecuteStream = "host.model.execute_stream"
 	MethodHostModelStreamRead    = "host.model.stream_read"

@@ -81,7 +81,17 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// Get all available models
 	allModels := h.Models()
 
-	// Filter to only include the 4 required fields: id, object, created, owned_by
+	var capabilities map[string]map[string]any
+	if cfg := h.CurrentConfig(); cfg != nil && cfg.Client.ModelListCapabilities {
+		capabilities = registry.GetGlobalRegistry().GetOpenAIModelCapabilities()
+		if cfg.ModelCatalogOverrides != nil {
+			for id, fields := range capabilities {
+				capabilities[id] = cfg.ModelCatalogOverrides.OpenAIFields(id, fields)
+			}
+		}
+	}
+
+	// Preserve the legacy fields, adding only explicitly opted-in public facts.
 	filteredModels := make([]map[string]any, len(allModels))
 	for i, model := range allModels {
 		filteredModel := map[string]any{
@@ -99,6 +109,11 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 			filteredModel["owned_by"] = ownedBy
 		}
 
+		if id, ok := model["id"].(string); ok {
+			for field, value := range capabilities[id] {
+				filteredModel[field] = value
+			}
+		}
 		filteredModels[i] = filteredModel
 	}
 

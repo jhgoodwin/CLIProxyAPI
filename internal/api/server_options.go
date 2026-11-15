@@ -11,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	log "github.com/sirupsen/logrus"
 )
 
 type serverOptionConfig struct {
@@ -45,6 +46,14 @@ func effectiveSDKConfig(cfg *config.Config) *config.SDKConfig {
 		return nil
 	}
 	sdkCfg := cfg.SDKConfig
+	// Rebuild on every config publication so removal/disable cannot retain facts.
+	sdkCfg.ModelCatalogOverrides = nil
+	if overrides, err := cfg.ModelCatalogOverrideSnapshot(); err != nil {
+		// Parser diagnostics can contain arbitrary administrator values; log no raw data.
+		log.Warn("model-catalog listing overrides invalid; no overrides applied")
+	} else {
+		sdkCfg.ModelCatalogOverrides = overrides
+	}
 	sdkCfg.CodexOrphanDelegationCompatibility = cfg.Codex.OrphanDelegationCompatibility
 	sdkCfg.CodexResponseSteering = cfg.Codex.ResponseSteering
 	if cfg.CommercialMode {

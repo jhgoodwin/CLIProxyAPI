@@ -609,7 +609,15 @@ func (s *Service) applyCoreAuthRemoval(ctx context.Context, id string) {
 	// refresh can adopt the tombstone epoch while the auth still exists and
 	// republish its cached models after the registry has been cleared.
 	s.coreManager.Remove(ctx, id)
-	GlobalModelRegistry().UnregisterClient(id)
+	s.coreManager.PublishModelSourceIfAbsent(id, func() bool {
+		s.modelSourcesMu.Lock()
+		defer s.modelSourcesMu.Unlock()
+		if s.modelSources != nil {
+			s.modelSources.Remove(id)
+		}
+		GlobalModelRegistry().UnregisterClient(id)
+		return true
+	})
 	s.cancelStaleAntigravityProbes(id)
 	if strings.EqualFold(provider, "codex") {
 		executor.CloseCodexWebsocketSessionsForAuthID(id, "auth_removed")

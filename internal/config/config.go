@@ -9,6 +9,9 @@ type Config struct {
 	// Models selects optional catalog sources independently for each catalog.
 	Models ModelCatalogs `yaml:"models" json:"models"`
 
+	// ModelSourceSync enables explicit provider-account inventory synchronization.
+	ModelSourceSync ModelSourceSync `yaml:"model-source-sync" json:"model-source-sync"`
+
 	SDKConfig `yaml:",inline"`
 	// Host is the network host/interface on which the API server will bind.
 	// Default is empty ("") to bind all interfaces (IPv4 + IPv6). Use "127.0.0.1" or "localhost" for local-only access.

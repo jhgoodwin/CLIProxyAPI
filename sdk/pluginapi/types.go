@@ -173,6 +173,8 @@ type ModelInfo struct {
 	InputTokenLimit int64
 	// OutputTokenLimit is the maximum generated output token count.
 	OutputTokenLimit int64
+	// Operations lists explicitly established model operations; omitted means unknown.
+	Operations []string `json:"operations,omitempty"`
 	// SupportedGenerationMethods lists supported generation method names.
 	SupportedGenerationMethods []string
 	// ContextLength is the maximum combined context length.

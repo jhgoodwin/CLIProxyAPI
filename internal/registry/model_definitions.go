@@ -284,6 +284,7 @@ func normalizeAntigravityCapabilityModelID(modelID string) string {
 func codexBuiltinImage15ModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          codexBuiltinImage15ModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1704067200, // 2024-01-01
 		OwnedBy:     "openai",
@@ -296,6 +297,7 @@ func codexBuiltinImage15ModelInfo() *ModelInfo {
 func codexBuiltinImageModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          codexBuiltinImageModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1704067200, // 2024-01-01
 		OwnedBy:     "openai",
@@ -308,6 +310,7 @@ func codexBuiltinImageModelInfo() *ModelInfo {
 func codexBuiltinImage25FlareModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          codexBuiltinImage25FlareModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1704067200, // 2024-01-01
 		OwnedBy:     "openai",
@@ -320,6 +323,7 @@ func codexBuiltinImage25FlareModelInfo() *ModelInfo {
 func codexBuiltinImage25SunburstModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          codexBuiltinImage25SunburstModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1704067200, // 2024-01-01
 		OwnedBy:     "openai",
@@ -332,6 +336,7 @@ func codexBuiltinImage25SunburstModelInfo() *ModelInfo {
 func codexBuiltinImage25ModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          codexBuiltinImage25ModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1704067200, // 2024-01-01
 		OwnedBy:     "openai",
@@ -344,6 +349,7 @@ func codexBuiltinImage25ModelInfo() *ModelInfo {
 func xaiBuiltinImageModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinImageModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1735689600, // 2025-01-01
 		OwnedBy:     "xai",
@@ -357,6 +363,7 @@ func xaiBuiltinImageModelInfo() *ModelInfo {
 func xaiBuiltinImageQualityModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinImageQualityModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1735689600, // 2025-01-01
 		OwnedBy:     "xai",
@@ -370,6 +377,7 @@ func xaiBuiltinImageQualityModelInfo() *ModelInfo {
 func xaiBuiltinImage20ModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinImage20ModelID,
+		Operations:  []string{"image-generation"},
 		Object:      "model",
 		Created:     1786060800, // 2026-08-07
 		OwnedBy:     "xai",
@@ -383,6 +391,7 @@ func xaiBuiltinImage20ModelInfo() *ModelInfo {
 func xaiBuiltinVideoModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinVideoModelID,
+		Operations:  []string{"video-generation"},
 		Object:      "model",
 		Created:     1735689600, // 2025-01-01
 		OwnedBy:     "xai",
@@ -396,6 +405,7 @@ func xaiBuiltinVideoModelInfo() *ModelInfo {
 func xaiBuiltinVideo15ModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinVideo15ModelID,
+		Operations:  []string{"video-generation"},
 		Object:      "model",
 		Created:     1735689600, // 2025-01-01
 		OwnedBy:     "xai",
@@ -409,6 +419,7 @@ func xaiBuiltinVideo15ModelInfo() *ModelInfo {
 func xaiBuiltinVideo15PreviewModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinVideo15PreviewID,
+		Operations:  []string{"video-generation"},
 		Object:      "model",
 		Created:     1735689600, // 2025-01-01
 		OwnedBy:     "xai",
@@ -422,6 +433,7 @@ func xaiBuiltinVideo15PreviewModelInfo() *ModelInfo {
 func xaiBuiltinSpeechModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinSpeechModelID,
+		Operations:  []string{"speech-generation"},
 		Object:      "model",
 		Created:     1773619200, // 2026-03-16
 		OwnedBy:     "xai",
@@ -435,6 +447,7 @@ func xaiBuiltinSpeechModelInfo() *ModelInfo {
 func xaiBuiltinSpeechVoiceModelInfo() *ModelInfo {
 	return &ModelInfo{
 		ID:          xaiBuiltinSpeechVoiceModelID,
+		Operations:  []string{"speech-generation"},
 		Object:      "model",
 		Created:     1773619200, // 2026-03-16
 		OwnedBy:     "xai",
@@ -450,7 +463,7 @@ func upsertModelInfos(models []*ModelInfo, extras ...*ModelInfo) []*ModelInfo {
 		return models
 	}
 
-	extraIDs := make(map[string]struct{}, len(extras))
+	extraIDs := make(map[string]*ModelInfo, len(extras))
 	extraList := make([]*ModelInfo, 0, len(extras))
 	for _, extra := range extras {
 		if extra == nil {
@@ -464,8 +477,9 @@ func upsertModelInfos(models []*ModelInfo, extras ...*ModelInfo) []*ModelInfo {
 		if _, exists := extraIDs[key]; exists {
 			continue
 		}
-		extraIDs[key] = struct{}{}
-		extraList = append(extraList, cloneModelInfo(extra))
+		cloned := cloneModelInfo(extra)
+		extraIDs[key] = cloned
+		extraList = append(extraList, cloned)
 	}
 
 	if len(extraList) == 0 {
@@ -481,7 +495,12 @@ func upsertModelInfos(models []*ModelInfo, extras ...*ModelInfo) []*ModelInfo {
 		if id == "" {
 			continue
 		}
-		if _, exists := extraIDs[strings.ToLower(id)]; exists {
+		if extra, exists := extraIDs[strings.ToLower(id)]; exists {
+			// Explicit catalog operations take precedence over builtin defaults,
+			// including an explicitly empty list. Do not share the catalog slice.
+			if model.Operations != nil {
+				extra.Operations = append([]string{}, model.Operations...)
+			}
 			continue
 		}
 		filtered = append(filtered, model)

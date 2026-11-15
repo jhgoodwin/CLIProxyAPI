@@ -9,6 +9,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/modelconfig"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
@@ -36,12 +37,28 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	// resolution: a registration superseded while it is being computed must
 	// not overwrite or remove the newer registration when it finishes last.
 	fence := newModelRegistrationFence(a)
+	fence.service, fence.config = s, cfg
 	s.cancelStaleAntigravityProbes(a.ID)
 	if a.Disabled {
 		if s != nil && s.coreManager != nil {
 			if current, ok := s.coreManager.GetByID(a.ID); ok && current != nil && !current.Disabled {
 				return
 			}
+		}
+		if s != nil && s.coreManager != nil {
+			s.coreManager.PublishModelSourceIfCurrent(a, func() bool {
+				s.modelSourcesMu.Lock()
+				defer s.modelSourcesMu.Unlock()
+				s.cfgMu.RLock()
+				defer s.cfgMu.RUnlock()
+				if s.cfg != cfg {
+					return false
+				}
+				if s.modelSources != nil {
+					s.modelSources.Remove(a.ID)
+				}
+				return true
+			})
 		}
 		s.unregisterModelsForAuthFenced(a, fence)
 		return
@@ -246,6 +263,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 				isCompatAuth = true
 				ms := buildOpenAICompatibilityConfigModels(compat)
+				ms = s.synchronizeSourceModels(ctx, cfg, a, compat.Name, ms)
 				if providerKey == "" {
 					providerKey = "openai-compatibility"
 				}
@@ -271,7 +289,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 					if providerKey == "" {
 						providerKey = "openai-compatibility"
 					}
-					ms := cached.models
+					ms := s.synchronizeSourceModels(ctx, cfg, a, compatName, cached.models)
 					if len(ms) > 0 {
 						ms = s.appendPluginModels(providerKey, ms)
 						s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
@@ -310,6 +328,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	if ctx.Err() != nil {
 		return
 	}
+	models = s.synchronizeSourceModels(ctx, cfg, a, provider, models)
+	models = applyExcludedModels(models, excluded)
+	models = enrichMaintainedDiscoveryModels(provider, models)
 	models = applyOAuthModelAliasForAuth(cfg, provider, authKind, a.Attributes, models)
 	if ctx.Err() != nil {
 		return
@@ -680,6 +701,9 @@ func applyExcludedModels(models []*ModelInfo, excluded []string) []*ModelInfo {
 
 func cloneModelInfoForCatalogRoute(model *ModelInfo) ModelInfo {
 	clone := *model
+	if model.Operations != nil {
+		clone.Operations = append([]string{}, model.Operations...)
+	}
 	if model.NativeCapabilities != nil {
 		capabilities := *model.NativeCapabilities
 		if model.NativeCapabilities.WebSearch != nil {
@@ -793,6 +817,10 @@ type modelMaxContextLengthEntry interface {
 	GetMaxContextLength() int
 }
 
+type modelOperationsEntry interface {
+	GetOperations() []string
+}
+
 type modelCompatEntry interface {
 	GetIsCompat() bool
 }
@@ -833,6 +861,10 @@ func buildConfiguredModelInfo(model modelEntry, ownedBy, modelType string, creat
 			info.MaxContextLength = maxContextLength
 		}
 	}
+	if operationsModel, okOperations := any(model).(modelOperationsEntry); okOperations && operationsModel.GetOperations() != nil {
+		info.Operations = append([]string{}, operationsModel.GetOperations()...)
+		info.ExplicitOperations = true
+	}
 	if compatModel, okCompat := any(model).(modelCompatEntry); okCompat {
 		info.IsCompat = compatModel.GetIsCompat()
 	}
@@ -855,8 +887,12 @@ func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []
 		if info == nil {
 			continue
 		}
+		if model.Image && info.Operations == nil {
+			info.Operations = []string{"image-generation"}
+		}
 		thinkingSupport := model.Thinking
 		if thinkingSupport == nil && !model.Image {
+			info.SyntheticThinking = true
 			thinkingSupport = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
 		}
 		if model.Thinking != nil {
@@ -868,6 +904,7 @@ func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []
 		info.Thinking = modelconfig.NormalizeThinkingSupport(thinkingSupport)
 		info.SupportedInputModalities = normalizeCompatConfigModalities(model.InputModalities)
 		info.SupportedOutputModalities = normalizeCompatConfigModalities(model.OutputModalities)
+		info.ExplicitOutputModalities = model.OutputModalities != nil
 		models = append(models, info)
 	}
 	return models
@@ -922,8 +959,24 @@ func buildConfigModels[T modelEntry](models []T, ownedBy, modelType, metadataCha
 		if resolved := modelconfig.ResolveModelInfo(name, modelType, model.GetThinking()); resolved.Thinking != nil {
 			info.Thinking = resolved.Thinking
 		}
-		if staticInfo := registry.LookupStaticModelInfoByChannel(name, metadataChannel); staticInfo != nil && staticInfo.NativeCapabilities != nil {
-			info.NativeCapabilities = cloneModelInfoForCatalogRoute(staticInfo).NativeCapabilities
+		metadataName := strings.TrimSpace(thinking.ParseSuffix(name).ModelName)
+		if staticInfo := registry.LookupStaticModelInfoByChannel(metadataName, metadataChannel); staticInfo != nil {
+			clonedStatic := cloneModelInfoForCatalogRoute(staticInfo)
+			info.NativeCapabilities = clonedStatic.NativeCapabilities
+			// Preserve descriptive metadata at the actual registration boundary.
+			// Explicit context/thinking/operation overrides remain final.
+			if info.MaxContextLength == 0 {
+				info.ContextLength = clonedStatic.ContextLength
+			}
+			info.InputTokenLimit = clonedStatic.InputTokenLimit
+			info.OutputTokenLimit = clonedStatic.OutputTokenLimit
+			info.MaxCompletionTokens = clonedStatic.MaxCompletionTokens
+			info.SupportedInputModalities = append([]string(nil), clonedStatic.SupportedInputModalities...)
+			info.SupportedOutputModalities = append([]string(nil), clonedStatic.SupportedOutputModalities...)
+			info.SupportedParameters = append([]string(nil), clonedStatic.SupportedParameters...)
+			if info.Operations == nil {
+				info.Operations = clonedStatic.Operations
+			}
 		}
 		out = append(out, info)
 	}
@@ -1239,7 +1292,7 @@ func applyOAuthSettingEntries(settings []config.OAuthModelSetting, models []*Mod
 		}
 		setting := config.ResolveOAuthModelSetting(settings, model.ID, model.MetadataModelID, model.Name)
 		if setting != nil && setting.MaxContextLength > 0 {
-			clone := *model
+			clone := cloneModelInfoForCatalogRoute(model)
 			clone.ContextLength = setting.MaxContextLength
 			clone.MaxContextLength = setting.MaxContextLength
 			out = append(out, &clone)
