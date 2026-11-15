@@ -63,6 +63,11 @@ docs/*
 !docs/claude-files.md
 !docs/model-source-sync-design.md
 !docs/model-list-capabilities-v2.md
+!docs/additional-native-files.md
+!docs/codex-fast-mode.md
+!docs/deepseek-files.md
+!docs/native-files-specializations.md
+!docs/openai-files.md
 AGENTS.md
 CLAUDE.md
 GEMINI.md
