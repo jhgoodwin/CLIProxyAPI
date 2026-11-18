@@ -12,6 +12,10 @@ func TestCodexFastModelResolution(t *testing.T) {
 		{"gpt-6.1-sol-fast", "gpt-6.1-sol", "priority"},
 		{"gpt-6.1-sol-fast(high)", "gpt-6.1-sol", "priority"},
 		{"gpt-6.1-sol(high)", "gpt-6.1-sol", "ultrafast"},
+		{"gpt-6.2-sol", "gpt-6.2-sol", "ultrafast"},
+		{"gpt-6.2-sol-fast", "gpt-6.2-sol", "priority"},
+		{"gpt-6.2-sol-fast(high)", "gpt-6.2-sol", "priority"},
+		{"gpt-6.2-sol(high)", "gpt-6.2-sol", "ultrafast"},
 		{"another-fast", "another-fast", "ultrafast"},
 	} {
 		t.Run(tc.model, func(t *testing.T) {

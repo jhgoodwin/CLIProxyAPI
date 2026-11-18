@@ -249,19 +249,24 @@ func GetXAIModels() []*ModelInfo {
 }
 
 // WithCodexBuiltins injects Codex-only model definitions that survive remote
-// models.json updates. The fast Sol variant is derived only for plans containing
-// its base model. Built-ins replace matching IDs already present in the slice.
+// models.json updates. Fast Sol variants are derived only for plans containing
+// their base models. Built-ins replace matching IDs already present in the slice.
 func WithCodexBuiltins(models []*ModelInfo) []*ModelInfo {
+	var fastModels []*ModelInfo
 	for _, model := range models {
-		if model != nil && model.ID == "gpt-6.1-sol" {
+		if model == nil {
+			continue
+		}
+		switch model.ID {
+		case "gpt-6.1-sol", "gpt-6.2-sol":
 			fast := cloneModelInfo(model)
-			fast.ID = "gpt-6.1-sol-fast"
+			fast.ID = model.ID + "-fast"
 			fast.MetadataModelID = model.ID
 			fast.DisplayName = model.DisplayName + " Fast"
-			models = upsertModelInfos(models, fast)
-			break
+			fastModels = append(fastModels, fast)
 		}
 	}
+	models = upsertModelInfos(models, fastModels...)
 	return upsertModelInfos(models,
 		codexBuiltinImage15ModelInfo(),
 		codexBuiltinImageModelInfo(),
