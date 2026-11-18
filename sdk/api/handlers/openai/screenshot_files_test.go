@@ -8,11 +8,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
-	"github.com/tidwall/gjson"
 )
 
 func TestScreenshotFilesCRUDWithoutUpstream(t *testing.T) {
@@ -47,7 +47,7 @@ func TestScreenshotFilesCRUDWithoutUpstream(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create %d %s", w.Code, w.Body.String())
 	}
-	id := gjson.Get(w.Body.String(), "id").String()
+	id := ojson.Get(w.Body.String(), "id").String()
 	path := "/v1/files/" + id
 	for _, suffix := range []string{"", "/content"} {
 		w = call("GET", path+suffix, "b", bytes.NewBuffer(nil), "")
@@ -60,15 +60,15 @@ func TestScreenshotFilesCRUDWithoutUpstream(t *testing.T) {
 		t.Fatal("original content")
 	}
 	w = call("GET", path, "a", bytes.NewBuffer(nil), "")
-	if w.Code != 200 || gjson.Get(w.Body.String(), "purpose").String() != "user_data" {
+	if w.Code != 200 || ojson.Get(w.Body.String(), "purpose").String() != "user_data" {
 		t.Fatal("retrieve")
 	}
 	w = call("GET", "/v1/files?purpose=user_data&order=asc&limit=1", "a", bytes.NewBuffer(nil), "")
-	if w.Code != 200 || gjson.Get(w.Body.String(), "data.0.id").String() != id {
+	if w.Code != 200 || ojson.Get(w.Body.String(), "data.0.id").String() != id {
 		t.Fatal("list")
 	}
 	w = call("DELETE", path, "a", bytes.NewBuffer(nil), "")
-	if w.Code != 200 || !gjson.Get(w.Body.String(), "deleted").Bool() {
+	if w.Code != 200 || !ojson.Get(w.Body.String(), "deleted").Bool() {
 		t.Fatal("delete")
 	}
 	w = call("GET", path, "a", bytes.NewBuffer(nil), "")

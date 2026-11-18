@@ -2,18 +2,18 @@ package executor
 
 import (
 	"context"
-	"encoding/base64"
+	"github.com/MoeForge/moego/base64"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 type deepSeekFilesTransport func(*http.Request) (*http.Response, error)
@@ -77,7 +77,7 @@ func TestOpenAICompatDeepSeekFilesSelectedAuth(t *testing.T) {
 					if strings.Contains(string(body), "data:image/") || strings.Contains(string(body), localID) {
 						t.Fatal("inline/local bytes reached inference")
 					}
-					part := gjson.GetBytes(body, "messages.0.content.0")
+					part := ojson.GetBytes(body, "messages.0.content.0")
 					if mode == "filtered" {
 						if part.Get("file_id").Exists() {
 							t.Fatal("filtered file restored")

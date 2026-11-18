@@ -7,13 +7,12 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	execution "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	translator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type nativeFilesModelKey struct{}
@@ -30,7 +29,7 @@ func compatibilityFilesTarget(ctx context.Context) (translator.Format, string) {
 // nativeFilesCompleted recognizes the official Responses terminal event, not arbitrary EOF.
 func nativeFilesCompleted(ctx context.Context, data []byte) bool {
 	active, _ := ctx.Value(nativeResponsesKey{}).(bool)
-	return active && gjson.GetBytes(data, "type").String() == "response.completed" && gjson.GetBytes(data, "response.status").String() == "completed"
+	return active && ojson.GetBytes(data, "type").String() == "response.completed" && ojson.GetBytes(data, "response.status").String() == "completed"
 }
 
 // nativeCompatibilityFilesExecutor retains the original HTTP and translation runners.
@@ -77,7 +76,9 @@ func (e *OpenAICompatExecutor) nativeFilesDecorator() auth.ProviderExecutor {
 				return ctx, nil, err
 			}
 			helps.FileRequestFromContext(next).NativeProvider = "openai"
-			prepared, err = sjson.SetBytes(prepared, "__cpa_hosted_files", map[string]any{"provider": "openai"})
+			doc := ojson.NewDoc(prepared)
+			err = doc.Set("__cpa_hosted_files", map[string]any{"provider": "openai"})
+			prepared = doc.Bytes()
 			return context.WithValue(next, nativeResponsesKey{}, true), prepared, err
 		}
 		model, _ := ctx.Value(nativeFilesModelKey{}).(string)
@@ -97,7 +98,9 @@ func (e *OpenAICompatExecutor) nativeFilesDecorator() auth.ProviderExecutor {
 			return ctx, nil, err
 		}
 		helps.FileRequestFromContext(next).NativeProvider = "nvidia"
-		prepared, err = sjson.SetBytes(prepared, "__cpa_hosted_files", map[string]any{"provider": "nvidia", "refs": refs})
+		doc := ojson.NewDoc(prepared)
+		err = doc.Set("__cpa_hosted_files", map[string]any{"provider": "nvidia", "refs": refs})
+		prepared = doc.Bytes()
 		return next, prepared, err
 	}
 	wrapper.protect = func(ctx context.Context, a *auth.Auth, r *http.Request, body []byte) error {

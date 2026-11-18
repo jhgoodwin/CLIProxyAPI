@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 func TestCodexSolFastDuplexSteeringPayloadRule(t *testing.T) {
@@ -76,17 +76,17 @@ func TestCodexSolFastDuplexSteeringPayloadRule(t *testing.T) {
 			if chunk.Err != nil {
 				t.Fatal(chunk.Err)
 			}
-			if gjson.GetBytes(chunk.Payload, "type").String() == "response.created" {
+			if ojson.GetBytes(chunk.Payload, "type").String() == "response.created" {
 				input <- core.WebsocketInput{Payload: []byte(`{"type":"response.steer","previous_response_id":"r1","input":"adjust","private_marker":"secret"}`)}
 			}
 		case frame := <-frames:
-			if gjson.GetBytes(frame, "private_marker").Exists() {
+			if ojson.GetBytes(frame, "private_marker").Exists() {
 				t.Fatalf("upstream-name filter missed fast-model steer: %s", frame)
 			}
-			if gjson.GetBytes(frame, "service_tier").Exists() || gjson.GetBytes(frame, "model").Exists() {
+			if ojson.GetBytes(frame, "service_tier").Exists() || ojson.GetBytes(frame, "model").Exists() {
 				t.Fatalf("create defaults leaked into steer: %s", frame)
 			}
-			if gjson.GetBytes(frame, "type").String() != "response.steer" {
+			if ojson.GetBytes(frame, "type").String() != "response.steer" {
 				t.Fatalf("wrong frame: %s", frame)
 			}
 			return

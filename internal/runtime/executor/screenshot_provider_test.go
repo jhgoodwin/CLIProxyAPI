@@ -23,7 +23,7 @@ func TestScreenshotFinalRulesDoNotRestoreImage(t *testing.T) {
 			calls++
 			return []byte(`{"input":[],"tools":[],"tool_choice":"none","stream":false}`)
 		})
-		req, body, e := NewCodexExecutor(&config.Config{}).cacheHelper(ctx, translator.FormatOpenAIResponse, "https://example.invalid/responses", exec.Request{}, []byte(`{"input":[{"`+field+`":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`))
+		req, body, e := NewCodexExecutor(&config.Config{}).cacheHelper(ctx, translator.FormatOpenAIResponse, "https://example.invalid/responses", exec.Request{}, []byte(`{"input":[{"`+field+`":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`), nil)
 		if e != nil || req == nil || calls != 1 || strings.Contains(string(body), "data:image") {
 			t.Fatal("final removal restored")
 		}

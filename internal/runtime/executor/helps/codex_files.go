@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
 )
 
 const PrototypeFilePrefix = "file-cpa-"
@@ -200,12 +200,12 @@ func ImageFileIDs(body []byte) ([]string, error) {
 	}
 	var ids []string
 	for _, p := range ImageSlots(body) {
-		part := gjson.GetBytes(body, p)
+		part := ojson.GetBytes(body, p)
 		if !part.Get("file_id").Exists() {
 			continue
 		}
 		id := part.Get("file_id")
-		if id.Type != gjson.String || strings.TrimSpace(id.String()) == "" {
+		if id.Type != ojson.String || strings.TrimSpace(id.String()) == "" {
 			return nil, fmt.Errorf("input_image.file_id must be a nonempty string")
 		}
 		if part.Get("image_url").Exists() {

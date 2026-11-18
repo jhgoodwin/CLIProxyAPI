@@ -5,11 +5,12 @@ package main
 import (
 	"bytes"
 	"encoding/csv"
-	"encoding/json"
 	"io"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/MoeForge/moego/json"
 )
 
 func keyCLIOutput(t *testing.T, path string, args ...string) string {

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/tidwall/gjson"
 )
 
 // claudeCode2321MainBetas is the Anthropic-Beta value native Claude Code 2.1.321
@@ -93,13 +93,13 @@ func TestClaudeExecutor_Fable52Uses2321Fingerprint(t *testing.T) {
 			cfg := &config.Config{ClaudeKey: []config.ClaudeKey{{APIKey: "key-preserved-thinking", FingerprintProfile: "claude-code-cli"}}}
 			body, headers := runClaudeExecutorCapture(t, cfg, "always", stream, "claude-fable-5-2", preservedThinkingReplayPayload("claude-fable-5-2"))
 			assertClaudeFingerprint(t, headers, "claude-cli/2.1.321 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
-			if billing := gjson.GetBytes(body, "system.0.text").String(); !strings.Contains(billing, "cc_version=2.1.321.") {
+			if billing := ojson.GetBytes(body, "system.0.text").String(); !strings.Contains(billing, "cc_version=2.1.321.") {
 				t.Fatalf("billing fingerprint = %q, want 2.1.321", billing)
 			}
-			if display := gjson.GetBytes(body, "thinking.display").String(); display != "updates" {
+			if display := ojson.GetBytes(body, "thinking.display").String(); display != "updates" {
 				t.Fatalf("thinking.display = %q, want updates", display)
 			}
-			if binding := gjson.GetBytes(body, "thinking.block_binding.prefix_mismatch_behavior").String(); binding != "drop_block" {
+			if binding := ojson.GetBytes(body, "thinking.block_binding.prefix_mismatch_behavior").String(); binding != "drop_block" {
 				t.Fatalf("thinking binding = %q, want drop_block", binding)
 			}
 		})

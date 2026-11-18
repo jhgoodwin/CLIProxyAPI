@@ -1,6 +1,9 @@
 package helps
 
-import "github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+import (
+	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+)
 
 const codexSolFastModel = "gpt-6.1-sol-fast"
 
@@ -19,4 +22,11 @@ func ApplyCodexFastModelTier(body []byte, model string) []byte {
 		return SetStringIfDifferent(body, "service_tier", "priority")
 	}
 	return body
+}
+
+// ApplyCodexFastModelTierDoc selects priority before the final user payload rules.
+func ApplyCodexFastModelTierDoc(doc *ojson.Doc, model string) {
+	if thinking.ParseSuffix(model).ModelName == codexSolFastModel {
+		SetStringIfDifferentDoc(doc, "service_tier", "priority")
+	}
 }

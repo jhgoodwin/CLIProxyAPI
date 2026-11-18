@@ -1,10 +1,10 @@
 package cliproxy
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 )
 

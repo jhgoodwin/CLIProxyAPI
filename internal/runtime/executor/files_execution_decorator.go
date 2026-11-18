@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	execution "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
-	"github.com/tidwall/sjson"
 )
 
 // filesExecutionDecorator prepares authorized source references before original provider execution.
@@ -75,7 +75,9 @@ func (e *ClaudeExecutor) DecorateForAuth(_ *auth.Auth) auth.ProviderExecutor {
 		if err != nil {
 			return ctx, nil, err
 		}
-		body, err = sjson.SetBytes(body, "__cpa_hosted_files", map[string]any{"provider": "claude"})
+		doc := ojson.NewDoc(body)
+		err = doc.Set("__cpa_hosted_files", map[string]any{"provider": "claude"})
+		body = doc.Bytes()
 		return next, body, err
 	}, protect: func(_ context.Context, a *auth.Auth, r *http.Request, _ []byte) error {
 		if err := helps.ValidateFileDestination(r, "claude"); err != nil {
@@ -125,7 +127,9 @@ func (e *GeminiExecutor) DecorateForAuth(_ *auth.Auth) auth.ProviderExecutor {
 		for _, ref := range refs {
 			f.Allowed[ref.(map[string]string)["uri"]] = true
 		}
-		body, err = sjson.SetBytes(body, "__cpa_hosted_files", map[string]any{"provider": "gemini", "refs": refs})
+		doc := ojson.NewDoc(body)
+		err = doc.Set("__cpa_hosted_files", map[string]any{"provider": "gemini", "refs": refs})
+		body = doc.Bytes()
 		return next, body, err
 	}, protect: func(ctx context.Context, a *auth.Auth, r *http.Request, b []byte) error {
 		if err := helps.ValidateFileDestination(r, "gemini"); err != nil {
@@ -162,7 +166,9 @@ func (e *OpenAICompatExecutor) DecorateForAuth(a *auth.Auth) auth.ProviderExecut
 		if err != nil {
 			return ctx, nil, err
 		}
-		body, err = sjson.SetBytes(body, "__cpa_hosted_files", map[string]any{"provider": "deepseek"})
+		doc := ojson.NewDoc(body)
+		err = doc.Set("__cpa_hosted_files", map[string]any{"provider": "deepseek"})
+		body = doc.Bytes()
 		return next, body, err
 	}, protect: func(_ context.Context, a *auth.Auth, r *http.Request, _ []byte) error {
 		if err := helps.ValidateFileDestination(r, "deepseek"); err != nil {

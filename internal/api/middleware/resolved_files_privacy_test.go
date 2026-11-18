@@ -32,7 +32,8 @@ func (b *privacyBody) Close() error { b.closed = true; return nil }
 
 func TestResolvedPrivacyStopsDeferredCaptureWithoutClosingRequest(t *testing.T) {
 	logger := &privacyCaptureLogger{dir: t.TempDir()}
-	body := &privacyBody{Reader: strings.NewReader("original-image-body")}
+	payload := strings.Repeat("x", int(maxErrorOnlyCapturedRequestBodyBytes)) + "original-image-body"
+	body := &privacyBody{Reader: strings.NewReader(payload)}
 	router := gin.New()
 	router.Use(RequestLoggingMiddleware(logger))
 	router.POST("/v1/responses", func(c *gin.Context) {
@@ -41,7 +42,8 @@ func TestResolvedPrivacyStopsDeferredCaptureWithoutClosingRequest(t *testing.T) 
 		if capture == nil {
 			t.Fatal("expected deferred request body capture")
 		}
-		part := make([]byte, 8)
+		// Cross the upstream in-memory capture threshold to exercise disk cleanup.
+		part := make([]byte, int(maxErrorOnlyCapturedRequestBodyBytes)+8)
 		if _, err := io.ReadFull(c.Request.Body, part); err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +51,7 @@ func TestResolvedPrivacyStopsDeferredCaptureWithoutClosingRequest(t *testing.T) 
 		if len(paths) != 1 {
 			t.Fatalf("capture paths=%v", paths)
 		}
-		if info, err := os.Stat(paths[0]); err != nil || info.Size() != 8 {
+		if info, err := os.Stat(paths[0]); err != nil || info.Size() != int64(len(part)) {
 			t.Fatalf("partial request was not spooled: %v %v", info, err)
 		}
 		ctx := context.WithValue(c.Request.Context(), "gin", c)
@@ -67,7 +69,7 @@ func TestResolvedPrivacyStopsDeferredCaptureWithoutClosingRequest(t *testing.T) 
 			t.Fatalf("spooled request retained: %v", err)
 		}
 		rest, err := io.ReadAll(c.Request.Body)
-		if err != nil || string(part)+string(rest) != "original-image-body" {
+		if err != nil || string(part)+string(rest) != payload {
 			t.Fatalf("request body changed: %q %v", rest, err)
 		}
 		helps.WithFilePrivacy(ctx) // Suppression and cleanup are idempotent.

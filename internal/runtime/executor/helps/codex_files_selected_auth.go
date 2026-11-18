@@ -2,12 +2,11 @@ package helps
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 // PendingFile reads a principal-authorized normalized screenshot at execution time.
@@ -79,11 +78,12 @@ func PrepareFilePayload(ctx context.Context, body []byte, upload func(context.Co
 		replacements[id] = upstream
 		attempt.Allowed[upstream] = true
 	}
+	doc := ojson.NewDoc(body)
 	for _, slot := range ImageSlots(body) {
 		for localID, upstream := range replacements {
 			// Compare the current slot, not unrelated text occurrences.
-			if gjson.GetBytes(body, slot+".file_id").String() == localID {
-				body, err = sjson.SetBytes(body, slot+".file_id", upstream)
+			if ojson.GetBytes(body, slot+".file_id").String() == localID {
+				err = doc.Set(slot+".file_id", upstream)
 				if err != nil {
 					return ctx, nil, err
 				}
@@ -91,7 +91,7 @@ func PrepareFilePayload(ctx context.Context, body []byte, upload func(context.Co
 			}
 		}
 	}
-	return WithFileRequest(ctx, attempt), body, nil
+	return WithFileRequest(ctx, attempt), doc.Bytes(), nil
 }
 
 // ValidateHostedFilePrivacy is read-only and rejects alternate image encodings and

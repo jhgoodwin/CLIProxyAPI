@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 func TestScreenshotStoreOriginalMemoExpiry(t *testing.T) {
@@ -49,7 +49,7 @@ func TestScreenshotStoreOriginalMemoExpiry(t *testing.T) {
 	if FileRequestFromContext(ctx).Owner != "" || !FileRequestFromContext(ctx).Local {
 		t.Fatal("account dependence")
 	}
-	if !bytes.Equal(resolved, body) || gjson.GetBytes(resolved, "input.1.output.0.file_id").String() != again.ID {
+	if !bytes.Equal(resolved, body) || ojson.GetBytes(resolved, "input.1.output.0.file_id").String() != again.ID {
 		t.Fatal("local references were expanded before credential selection")
 	}
 	emitted, e := FileRequestFromContext(ctx).Pending[again.ID].Read(ctx)

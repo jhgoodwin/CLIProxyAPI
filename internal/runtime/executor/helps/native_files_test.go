@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 type nativeFilesTransport func(*http.Request) (*http.Response, error)
@@ -47,7 +47,7 @@ func TestGeminiFilesSelectedKeyProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || gjson.GetBytes(output, "contents.0.parts.0.fileData.fileUri").String() != geminiFilesOrigin+"/v1beta/files/abc123" {
+	if calls != 2 || ojson.GetBytes(output, "contents.0.parts.0.fileData.fileUri").String() != geminiFilesOrigin+"/v1beta/files/abc123" {
 		t.Fatalf("calls=%d body=%s", calls, output)
 	}
 	if err := ValidateGeminiFilePayload(ctx, output); err != nil {

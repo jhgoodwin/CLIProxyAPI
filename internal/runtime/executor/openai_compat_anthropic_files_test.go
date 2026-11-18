@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 func TestOpenAICompatAnthropicFinalLocalFileValidation(t *testing.T) {
@@ -25,7 +25,7 @@ func TestOpenAICompatAnthropicFinalLocalFileValidation(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					called = true
 					body, _ := io.ReadAll(r.Body)
-					if gjson.GetBytes(body, "configured.file_id").Exists() {
+					if ojson.GetBytes(body, "configured.file_id").Exists() {
 						t.Error("filtered file field restored")
 					}
 					if stream {
@@ -88,7 +88,7 @@ func TestOpenAICompatAnthropicThinkingLevels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if gjson.GetBytes(body, "reasoning_effort").String() != effort || gjson.GetBytes(body, "messages.0.reasoning_content").String() != "prior" {
+			if ojson.GetBytes(body, "reasoning_effort").String() != effort || ojson.GetBytes(body, "messages.0.reasoning_content").String() != "prior" {
 				t.Fatalf("thinking lost: %s", body)
 			}
 		})

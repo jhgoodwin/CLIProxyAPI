@@ -248,7 +248,7 @@ func TestPluginSchedulerReceivesTotalEnabledPoolsBeyondAvailableCandidates(t *te
 		}
 	}
 	scheduler := &fakePluginScheduler{}
-	if _, _, err := m.pickViaPluginScheduler(context.Background(), scheduler, "mixed", []string{"codex", "claude"}, "model", cliproxyexecutor.Options{}, nil, []*Auth{ready}); err != nil {
+	if _, _, _, err := m.pickViaPluginScheduler(context.Background(), scheduler, "mixed", []string{"codex", "claude"}, "model", cliproxyexecutor.Options{}, nil, []*Auth{ready}); err != nil {
 		t.Fatal(err)
 	}
 	if len(scheduler.requests) != 1 {

@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"image"
 	"image/png"
@@ -14,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -21,7 +22,6 @@ import (
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	"github.com/tidwall/gjson"
 )
 
 type sharedFilesAccessFixture struct{}
@@ -65,7 +65,7 @@ func TestSharedFilesCanonicalRoutesAndNativeAuthentication(t *testing.T) {
 	s := sharedFilesServer(t, cfg, nil)
 	for _, native := range []bool{false, true} {
 		w := sharedFilesRequest(s, "GET", "/v1/files", "", native)
-		if w.Code != 200 || !gjson.GetBytes(w.Body.Bytes(), "data").IsArray() {
+		if w.Code != 200 || !ojson.GetBytes(w.Body.Bytes(), "data").IsArray() {
 			t.Fatalf("native=%v: %d %s", native, w.Code, w.Body.String())
 		}
 	}
@@ -87,7 +87,7 @@ func TestSharedFilesCanonicalRoutesAndNativeAuthentication(t *testing.T) {
 	req.Header.Set("X-Api-Key", "wrong")
 	w := httptest.NewRecorder()
 	s.engine.ServeHTTP(w, req)
-	if w.Code != 401 || gjson.GetBytes(w.Body.Bytes(), "type").String() != "error" || gjson.GetBytes(w.Body.Bytes(), "error.type").String() != "authentication_error" {
+	if w.Code != 401 || ojson.GetBytes(w.Body.Bytes(), "type").String() != "error" || ojson.GetBytes(w.Body.Bytes(), "error.type").String() != "authentication_error" {
 		t.Fatalf("auth representation: %d %s", w.Code, w.Body.String())
 	}
 }
@@ -107,7 +107,7 @@ func TestSharedFilesOrdinaryMessagesStreamAndNonstream(t *testing.T) {
 			return
 		}
 		captured <- body
-		if gjson.GetBytes(body, "stream").Bool() {
+		if ojson.GetBytes(body, "stream").Bool() {
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, "data: {\"id\":\"shared-stream\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"green\"}}]}\n\n")
 			fmt.Fprint(w, "data: {\"id\":\"shared-stream\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n")
@@ -151,17 +151,17 @@ func TestSharedFilesOrdinaryMessagesStreamAndNonstream(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("upstream request not captured")
 		}
-		url := gjson.GetBytes(sent, "messages.0.content.1.image_url.url").String()
+		url := ojson.GetBytes(sent, "messages.0.content.1.image_url.url").String()
 		if url != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(imageBytes.Bytes()) || strings.Contains(string(sent), meta.ID) {
 			t.Fatalf("portable image resolution failed: %s", sent)
 		}
-		if !gjson.GetBytes(sent, "max_tokens").Exists() && !gjson.GetBytes(sent, "max_completion_tokens").Exists() {
+		if !ojson.GetBytes(sent, "max_tokens").Exists() && !ojson.GetBytes(sent, "max_completion_tokens").Exists() {
 			t.Fatalf("output limit lost: %s", sent)
 		}
 		if stream && !strings.Contains(w.Body.String(), "message_stop") {
 			t.Fatalf("stream not finalized: %s", w.Body.String())
 		}
-		if !stream && gjson.GetBytes(w.Body.Bytes(), "type").String() != "message" {
+		if !stream && ojson.GetBytes(w.Body.Bytes(), "type").String() != "message" {
 			t.Fatalf("nonstream representation: %s", w.Body.String())
 		}
 	}

@@ -3,11 +3,12 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/MoeForge/moego/json"
 )
 
 // observeQuota records a manually supplied provider quota watermark.

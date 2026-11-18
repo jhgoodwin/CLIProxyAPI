@@ -2,10 +2,11 @@ package modelsource
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/MoeForge/moego/json"
 )
 
 type object map[string]json.RawMessage

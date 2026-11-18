@@ -38,11 +38,11 @@ static void tools_host_free(cliproxy_host_api* host, cliproxy_buffer response) {
 import "C"
 
 import (
-	"encoding/json"
 	"fmt"
 	"sync"
 	"unsafe"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
 

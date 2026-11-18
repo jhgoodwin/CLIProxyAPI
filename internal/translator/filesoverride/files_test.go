@@ -2,7 +2,7 @@ package filesoverride
 
 import (
 	"bytes"
-	"encoding/json"
+	"github.com/MoeForge/moego/json"
 	clauderesp "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/responses"
 	geminiclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/gemini/claude"
 	geminichat "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/gemini/openai/chat-completions"

@@ -3,7 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"github.com/MoeForge/moego/json"
 	"image"
 	"image/png"
 	"io"
@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -22,7 +23,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	"github.com/tidwall/gjson"
 )
 
 func TestValidatorScreenshotToolOutputActualTransport(t *testing.T) {
@@ -63,7 +63,7 @@ func TestValidatorScreenshotToolOutputActualTransport(t *testing.T) {
 					if uploadedBearer == "" || uploadedBearer != r.Header.Get("Authorization") || r.Header.Get("ChatGPT-Account-ID") != "synthetic" {
 						t.Error("upload and inference did not use same selected account")
 					}
-					if gjson.GetBytes(body, "input.1.output.0.file_id").String() != "upstream-file" || strings.Contains(string(body), "file-cpa-") || strings.Contains(string(body), "image_url") || strings.Contains(string(body), "base64") || bytes.Contains(body, normalized) {
+					if ojson.GetBytes(body, "input.1.output.0.file_id").String() != "upstream-file" || strings.Contains(string(body), "file-cpa-") || strings.Contains(string(body), "image_url") || strings.Contains(string(body), "base64") || bytes.Contains(body, normalized) {
 						t.Error("tool output inference did not contain upstream reference only")
 					}
 					w.Header().Set("Content-Type", "text/event-stream")
@@ -116,7 +116,7 @@ func TestValidatorScreenshotToolOutputActualTransport(t *testing.T) {
 			if uploadedBearer != "" {
 				t.Fatal("local Files create used upstream credentials")
 			}
-			id := gjson.Get(w.Body.String(), "id").String()
+			id := ojson.Get(w.Body.String(), "id").String()
 			t.Cleanup(func() {
 				deleted := httptest.NewRecorder()
 				r.ServeHTTP(deleted, httptest.NewRequest(http.MethodDelete, "/v1/files/"+id, nil))

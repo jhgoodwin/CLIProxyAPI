@@ -3,10 +3,10 @@ package helps
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 // AnthropicToolStream validates raw chat arguments before translation can infer
@@ -30,24 +30,24 @@ func (s *AnthropicToolStream) Validate(ctx context.Context, body []byte) error {
 		}
 		return nil
 	}
-	if !gjson.ValidBytes(body) {
+	if !ojson.ValidBytes(body) {
 		return fmt.Errorf("invalid upstream stream JSON")
 	}
-	var validateUsage func(gjson.Result) error
-	validateUsage = func(value gjson.Result) error {
+	var validateUsage func(ojson.Result) error
+	validateUsage = func(value ojson.Result) error {
 		var errUsage error
-		value.ForEach(func(_, field gjson.Result) bool {
+		value.ForEach(func(_, field ojson.Result) bool {
 			if field.IsObject() {
 				errUsage = validateUsage(field)
-			} else if field.Type != gjson.Number || field.Float() < 0 || field.Float() > 9007199254740991 || field.Float() != float64(field.Int()) {
+			} else if field.Type != ojson.Number || field.Float() < 0 || field.Float() > 9007199254740991 || field.Float() != float64(field.Int()) {
 				errUsage = fmt.Errorf("invalid upstream usage count")
 			}
 			return errUsage == nil
 		})
 		return errUsage
 	}
-	usage := gjson.GetBytes(body, "usage")
-	if usage.Exists() && usage.Type != gjson.Null {
+	usage := ojson.GetBytes(body, "usage")
+	if usage.Exists() && usage.Type != ojson.Null {
 		if !usage.IsObject() {
 			return fmt.Errorf("invalid upstream usage")
 		}
@@ -55,8 +55,8 @@ func (s *AnthropicToolStream) Validate(ctx context.Context, body []byte) error {
 			return errUsage
 		}
 	}
-	choice := gjson.GetBytes(body, "choices.0")
-	choice.Get("delta.tool_calls").ForEach(func(_, call gjson.Result) bool {
+	choice := ojson.GetBytes(body, "choices.0")
+	choice.Get("delta.tool_calls").ForEach(func(_, call ojson.Result) bool {
 		if s.args == nil {
 			s.args = map[int]string{}
 		}

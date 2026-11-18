@@ -2,17 +2,16 @@ package handlers
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/anthropicfiles"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // SharedFileStore reads original images with principal ownership, deletion and expiry checks.
@@ -32,7 +31,7 @@ func sharedFilesContext(ctx context.Context) bool {
 // prepareSharedFileReferences handles canonical proxy IDs only. Ordinary requests retain
 // their original bytes, including opaque upstream IDs and signed thinking blocks.
 func (h *BaseAPIHandler) prepareSharedFileReferences(ctx context.Context, protocol string, body []byte) (context.Context, []byte, *interfaces.ErrorMessage, bool) {
-	refs := sharedLocalReferences(gjson.ParseBytes(body))
+	refs := sharedLocalReferences(ojson.ParseBytes(body))
 	if len(refs) == 0 {
 		return ctx, body, nil, false
 	}
@@ -40,7 +39,7 @@ func (h *BaseAPIHandler) prepareSharedFileReferences(ctx context.Context, protoc
 	fail := func(status int, message string) (context.Context, []byte, *interfaces.ErrorMessage, bool) {
 		return ctx, nil, &interfaces.ErrorMessage{StatusCode: status, Error: fmt.Errorf("%s", message)}, true
 	}
-	if !gjson.ValidBytes(body) {
+	if !ojson.ValidBytes(body) {
 		return fail(http.StatusBadRequest, "invalid JSON")
 	}
 	if h.Cfg == nil || (!h.Cfg.Files.Enabled && !h.Cfg.CodexFilesPrototype.Enabled) {
@@ -56,11 +55,11 @@ func (h *BaseAPIHandler) prepareSharedFileReferences(ctx context.Context, protoc
 	slots := map[string]string{}
 	switch protocol {
 	case "claude", "openai":
-		for i, message := range gjson.GetBytes(body, "messages").Array() {
+		for i, message := range ojson.GetBytesNoCopy(body, "messages").Array() {
 			sharedPortableSlots(message.Get("content"), fmt.Sprintf("messages.%d.content", i), protocol, slots)
 		}
 	case "openai-response":
-		for i, item := range gjson.GetBytes(body, "input").Array() {
+		for i, item := range ojson.GetBytesNoCopy(body, "input").Array() {
 			path := fmt.Sprintf("input.%d", i)
 			switch item.Get("type").String() {
 			case "", "message":
@@ -92,9 +91,10 @@ func (h *BaseAPIHandler) prepareSharedFileReferences(ctx context.Context, protoc
 			}
 		}
 	}
+	doc := ojson.NewDoc(body)
 	for path, id := range refs {
 		partPath := slots[path]
-		part := gjson.GetBytes(body, partPath)
+		part := ojson.GetBytesNoCopy(body, partPath)
 		switch protocol {
 		case "claude":
 			source := part.Get("source")
@@ -140,22 +140,25 @@ func (h *BaseAPIHandler) prepareSharedFileReferences(ctx context.Context, protoc
 		}
 		encoded := base64.StdEncoding.EncodeToString(original)
 		if protocol == "claude" {
-			body, err = sjson.SetBytes(body, partPath+".source", map[string]string{"type": "base64", "media_type": mime, "data": encoded})
+			err = doc.Set(partPath+".source", map[string]string{"type": "base64", "media_type": mime, "data": encoded})
 		} else {
-			body, err = sjson.DeleteBytes(body, partPath+".file")
+			err = doc.Delete(partPath + ".file")
 			if err == nil {
-				body, err = sjson.SetBytes(body, partPath+".type", "image_url")
+				err = doc.Set(partPath+".type", "image_url")
 			}
 			if err == nil {
-				body, err = sjson.SetBytes(body, partPath+".image_url", map[string]string{"url": "data:" + mime + ";base64," + encoded})
+				err = doc.Set(partPath+".image_url", map[string]string{"url": "data:" + mime + ";base64," + encoded})
 			}
 		}
 		if err != nil {
 			return fail(http.StatusBadRequest, "invalid file image")
 		}
 	}
+	if protocol != "openai-response" {
+		body = doc.Bytes()
+	}
 	// Native IDs remain only in authorized image slots until attempt-local upload.
-	for path, id := range sharedLocalReferences(gjson.ParseBytes(body)) {
+	for path, id := range sharedLocalReferences(ojson.ParseBytes(body)) {
 		if protocol != "openai-response" || slots[path] == "" || native.Pending[id].Read == nil {
 			return fail(http.StatusBadRequest, "unresolved proxy file reference")
 		}
@@ -170,7 +173,7 @@ func (h *BaseAPIHandler) prepareSharedFileReferences(ctx context.Context, protoc
 	return ctx, body, nil, true
 }
 
-func sharedPortableSlots(content gjson.Result, path, protocol string, slots map[string]string) {
+func sharedPortableSlots(content ojson.Result, path, protocol string, slots map[string]string) {
 	if !content.IsArray() {
 		return
 	}
@@ -192,11 +195,11 @@ func sharedPortableSlots(content gjson.Result, path, protocol string, slots map[
 }
 
 // sharedLocalReferences inspects file_id fields rather than text or thinking content.
-func sharedLocalReferences(value gjson.Result) map[string]string {
+func sharedLocalReferences(value ojson.Result) map[string]string {
 	refs := map[string]string{}
-	var walk func(gjson.Result, string, bool)
-	walk = func(value gjson.Result, path string, fileField bool) {
-		if fileField && value.Type == gjson.String && helps.IsProxyLocalFileID(value.String()) {
+	var walk func(ojson.Result, string, bool)
+	walk = func(value ojson.Result, path string, fileField bool) {
+		if fileField && value.Type == ojson.String && helps.IsProxyLocalFileID(value.String()) {
 			refs[path] = value.String()
 		}
 		if value.IsArray() {
@@ -204,7 +207,7 @@ func sharedLocalReferences(value gjson.Result) map[string]string {
 				walk(child, fmt.Sprintf("%s.%d", path, i), fileField)
 			}
 		} else if value.IsObject() {
-			value.ForEach(func(key, child gjson.Result) bool {
+			value.ForEach(func(key, child ojson.Result) bool {
 				escaped := strings.NewReplacer("\\", "\\\\", ".", "\\.", "*", "\\*", "?", "\\?").Replace(key.String())
 				childPath := escaped
 				if path != "" {

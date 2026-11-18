@@ -3,8 +3,8 @@ package executor
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 	"image"
 	"image/png"
 	"io"
@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	exec "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	translator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 func TestCodexSelectedFilesFinalUpstreamReferences(t *testing.T) {
@@ -110,7 +110,7 @@ func TestCodexSelectedFilesFinalUpstreamReferences(t *testing.T) {
 						if strings.Contains(string(data), file.ID) || strings.Contains(string(data), "image_url") || strings.Contains(string(data), "base64") || bytes.Contains(data, imageData.Bytes()) {
 							t.Error("inference contains local ID or image bytes")
 						}
-						if gjson.GetBytes(data, "input.0.content.0.file_id").String() != "upstream-selected" || gjson.GetBytes(data, "input.2.output.0.file_id").String() != "upstream-selected" {
+						if ojson.GetBytes(data, "input.0.content.0.file_id").String() != "upstream-selected" || ojson.GetBytes(data, "input.2.output.0.file_id").String() != "upstream-selected" {
 							t.Errorf("missing upstream references: %s", data)
 						}
 						if mode == "compact" {
@@ -209,7 +209,7 @@ func TestCodexFilesAttemptsDoNotReuseAccountIDs(t *testing.T) {
 	for _, account := range []string{"first", "second", "first"} {
 		selected := &auth.Auth{ID: account, Provider: "codex", Attributes: map[string]string{"base_url": "https://chatgpt.com/backend-api/codex"}, Metadata: map[string]any{"access_token": "token-" + account, "account_id": account}}
 		attempt, out, err := e.prepareSelectedCodexFiles(ctx, selected, body, nil)
-		if err != nil || gjson.GetBytes(out, "input.0.content.0.file_id").String() != "remote-"+account {
+		if err != nil || ojson.GetBytes(out, "input.0.content.0.file_id").String() != "remote-"+account {
 			t.Fatalf("account=%s err=%v out=%s", account, err, out)
 		}
 		if len(helps.FileRequestFromContext(attempt).Allowed) != 1 || len(helps.FileRequestFromContext(ctx).Allowed) != 0 {

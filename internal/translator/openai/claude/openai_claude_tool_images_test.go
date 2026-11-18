@@ -1,7 +1,7 @@
 package claude
 
 import (
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 	"strings"
 	"testing"
 )
@@ -12,7 +12,7 @@ func TestNestedToolImagesPreserveCorrelation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages := gjson.GetBytes(out, "messages").Array()
+	messages := ojson.GetBytes(out, "messages").Array()
 	if len(messages) != 4 {
 		t.Fatalf("unexpected messages: %s", out)
 	}

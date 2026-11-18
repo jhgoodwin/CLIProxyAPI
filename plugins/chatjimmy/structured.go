@@ -2,14 +2,15 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
 	"reflect"
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/regexp"
 )
 
 // responseFormat is a compiled OpenAI response_format for JSON output.

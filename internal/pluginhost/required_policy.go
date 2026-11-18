@@ -83,7 +83,7 @@ func (a *requiredPolicyAccess) Authenticate(ctx context.Context, req *http.Reque
 	for _, record := range a.host.activeRecords() {
 		caps := record.plugin.Capabilities
 		if a.host.configuredRequiredPlugin(record.id) && caps.FrontendAuthProvider != nil && caps.FrontendAuthProviderExclusive && caps.RequestInterceptorRequired {
-			adapter := &accessAdapter{host: a.host, pluginID: record.id, path: record.path, version: record.version, provider: caps.FrontendAuthProvider}
+			adapter := &accessAdapter{host: a.host, pluginID: record.id, path: record.path, version: record.version, provider: caps.FrontendAuthProvider, omitBody: frontendAuthOmitsBody(record)}
 			result, errAuth := adapter.Authenticate(ctx, req)
 			if errAuth == nil && result != nil {
 				return result, nil
@@ -132,7 +132,7 @@ func (a *requiredPolicyAccess) ReauthorizeDelegatedPrincipal(ctx context.Context
 	for _, record := range a.host.activeRecords() {
 		caps := record.plugin.Capabilities
 		if a.host.configuredRequiredPlugin(record.id) && caps.FrontendAuthProvider != nil && caps.FrontendAuthProviderExclusive && caps.RequestInterceptorRequired {
-			adapter := &accessAdapter{host: a.host, pluginID: record.id, path: record.path, version: record.version, provider: caps.FrontendAuthProvider}
+			adapter := &accessAdapter{host: a.host, pluginID: record.id, path: record.path, version: record.version, provider: caps.FrontendAuthProvider, omitBody: frontendAuthOmitsBody(record)}
 			if principal == "" || issuerProvider != adapter.Identifier() {
 				return nil, sdkaccess.NewInvalidCredentialError()
 			}

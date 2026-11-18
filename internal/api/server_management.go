@@ -309,7 +309,6 @@ func (s *Server) authenticateNativeNoRoute(c *gin.Context) {
 	}
 	// Browsers can only read a native 401 when it carries the same CORS headers as built-in routes.
 	setCORSHeaders(c)
-	c.Request = c.Request.WithContext(middleware.WithNativeRouteAuthenticated(c.Request.Context()))
 	AuthMiddleware(s.accessManager)(c)
 }
 

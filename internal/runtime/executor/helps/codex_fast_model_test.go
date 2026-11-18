@@ -3,7 +3,7 @@ package helps
 import (
 	"testing"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 func TestCodexFastModelResolution(t *testing.T) {
@@ -19,7 +19,7 @@ func TestCodexFastModelResolution(t *testing.T) {
 				t.Fatalf("upstream = %q, want %q", got, tc.upstream)
 			}
 			body := ApplyCodexFastModelTier([]byte(`{"service_tier":"ultrafast"}`), tc.model)
-			if got := gjson.GetBytes(body, "service_tier").String(); got != tc.tier {
+			if got := ojson.GetBytes(body, "service_tier").String(); got != tc.tier {
 				t.Fatalf("tier = %q, want %q", got, tc.tier)
 			}
 		})

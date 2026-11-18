@@ -3,16 +3,15 @@ package helps
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/regexp"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 const NvidiaVilaInferenceURL = "https://ai.api.nvidia.com/v1/vlm/nvidia/vila"
@@ -110,8 +109,9 @@ func PrepareNvidiaFilePayload(ctx context.Context, baseURL, model, key string, b
 	if f := FileRequestFromContext(next); f != nil {
 		f.NativeProvider = "nvidia"
 	}
+	doc := ojson.NewDoc(body)
 	for _, slot := range ImageSlots(body) {
-		id := gjson.GetBytes(body, slot+".file_id").String()
+		id := ojson.GetBytes(body, slot+".file_id").String()
 		if !nvidiaAssetUUID.MatchString(id) {
 			return ctx, nil, fmt.Errorf("invalid NVIDIA asset identifier")
 		}
@@ -119,12 +119,12 @@ func PrepareNvidiaFilePayload(ctx context.Context, baseURL, model, key string, b
 		if err != nil {
 			return ctx, nil, err
 		}
-		body, err = sjson.SetRawBytes(body, slot, part)
+		err = doc.SetRaw(slot, string(part))
 		if err != nil {
 			return ctx, nil, err
 		}
 	}
-	return next, body, nil
+	return next, doc.Bytes(), nil
 }
 
 // NvidiaFileAssetHeader validates final image references and returns the exact header value.
@@ -137,7 +137,7 @@ func NvidiaFileAssetHeader(ctx context.Context, body []byte) (string, error) {
 	if f.NativeProvider != "nvidia" {
 		return "", fmt.Errorf("NVIDIA file adapter was not selected")
 	}
-	if gjson.GetBytes(body, "model").String() != "nvidia/vila" {
+	if ojson.GetBytes(body, "model").String() != "nvidia/vila" {
 		return "", fmt.Errorf("final NVIDIA file payload changed model")
 	}
 	var value any

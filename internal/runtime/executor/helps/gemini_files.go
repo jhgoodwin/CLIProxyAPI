@@ -3,16 +3,15 @@ package helps
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/regexp"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 const geminiFilesOrigin = "https://generativelanguage.googleapis.com"
@@ -101,8 +100,9 @@ func PrepareGeminiFilePayload(ctx context.Context, baseURL, apiKey string, body 
 	if f != nil {
 		f.NativeProvider = "gemini"
 	}
+	doc := ojson.NewDoc(body)
 	for _, slot := range ImageSlots(body) {
-		id := gjson.GetBytes(body, slot+".file_id").String()
+		id := ojson.GetBytes(body, slot+".file_id").String()
 		file, ok := files[id]
 		if !ok {
 			return ctx, nil, fmt.Errorf("Gemini file reference was not uploaded by this attempt")
@@ -111,7 +111,7 @@ func PrepareGeminiFilePayload(ctx context.Context, baseURL, apiKey string, body 
 		if err != nil {
 			return ctx, nil, err
 		}
-		body, err = sjson.SetRawBytes(body, slot, part)
+		err = doc.SetRaw(slot, string(part))
 		if err != nil {
 			return ctx, nil, err
 		}
@@ -119,7 +119,7 @@ func PrepareGeminiFilePayload(ctx context.Context, baseURL, apiKey string, body 
 			f.Allowed[file.URI] = true
 		}
 	}
-	return next, body, nil
+	return next, doc.Bytes(), nil
 }
 
 // ValidateGeminiFilePayload checks native URI references after final payload overrides.

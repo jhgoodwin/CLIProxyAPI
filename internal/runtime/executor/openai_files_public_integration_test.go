@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -21,7 +22,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	"github.com/tidwall/gjson"
 )
 
 func TestOpenAIFilesPublicResponsesSelectedAuth(t *testing.T) {
@@ -78,7 +78,7 @@ func TestOpenAIFilesPublicResponsesSelectedAuth(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if gjson.GetBytes(body, "input.0.content.0.file_id").String() != "file-api-selected" {
+					if ojson.GetBytes(body, "input.0.content.0.file_id").String() != "file-api-selected" {
 						t.Errorf("upstream reference missing: %s", body)
 					}
 					for _, forbidden := range []string{"file-cpa-", "base64", "image_url", "__cpa", "cpa-hosted"} {
@@ -141,7 +141,7 @@ func TestOpenAIFilesPublicResponsesSelectedAuth(t *testing.T) {
 			if result.Code != http.StatusOK || uploads != 0 {
 				t.Fatalf("local upload status=%d upstream uploads=%d body=%s", result.Code, uploads, result.Body)
 			}
-			id := gjson.Get(result.Body.String(), "id").String()
+			id := ojson.Get(result.Body.String(), "id").String()
 			if !strings.HasPrefix(id, "file-cpa-") {
 				t.Fatalf("local upload id=%q", id)
 			}

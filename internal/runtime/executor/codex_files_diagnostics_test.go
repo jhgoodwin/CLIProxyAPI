@@ -13,6 +13,16 @@ import (
 	translator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+func TestFileSendDiagnosticsSkipsGinContextWithoutRequest(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	ctx := context.WithValue(context.Background(), "gin", c)
+	helps.RecordFileSendDiagnostics(ctx, []byte(`{"input":[]}`), "")
+	if len(w.Header()) != 0 {
+		t.Fatalf("diagnostics emitted without inbound probe request: %v", w.Header())
+	}
+}
+
 func TestFileSendDiagnosticsCountsFinalRulesPayload(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -21,7 +31,7 @@ func TestFileSendDiagnosticsCountsFinalRulesPayload(t *testing.T) {
 	ctx := context.WithValue(context.Background(), "gin", c)
 	final := []byte(`{"input":[{"role":"user","content":[{"type":"input_text","text":"final configured text"}]}]}`)
 	ctx = helps.WithPayloadFinalizer(ctx, func([]byte) []byte { return final })
-	_, body, err := NewCodexExecutor(&config.Config{}).cacheHelper(ctx, translator.FormatOpenAIResponse, "https://example.invalid/responses", exec.Request{}, []byte(`{"input":[]}`))
+	_, body, err := NewCodexExecutor(&config.Config{}).cacheHelper(ctx, translator.FormatOpenAIResponse, "https://example.invalid/responses", exec.Request{}, []byte(`{"input":[]}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

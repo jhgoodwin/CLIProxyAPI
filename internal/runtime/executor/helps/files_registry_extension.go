@@ -2,22 +2,21 @@ package helps
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 // discoverHostedImageSlots discovers Responses input images and native Claude file image sources,
 // including nested tool result content. Paths are reused for discovery and rewriting.
 func discoverHostedImageSlots(body []byte) []string {
 	var out []string
-	var walk func(gjson.Result, string)
-	walk = func(value gjson.Result, path string) {
+	var walk func(ojson.Result, string)
+	walk = func(value ojson.Result, path string) {
 		if value.IsArray() {
 			for i, child := range value.Array() {
 				childPath := fmt.Sprintf("%s.%d", path, i)
@@ -43,7 +42,7 @@ func discoverHostedImageSlots(body []byte) []string {
 				out = append(out, path+".source")
 			}
 		}
-		value.ForEach(func(key, child gjson.Result) bool {
+		value.ForEach(func(key, child ojson.Result) bool {
 			// JSON object keys are escaped for sjson/gjson paths.
 			escaped := strings.NewReplacer("\\", "\\\\", ".", "\\.", "*", "\\*", "?", "\\?").Replace(key.String())
 			childPath := escaped
@@ -54,7 +53,7 @@ func discoverHostedImageSlots(body []byte) []string {
 			return true
 		})
 	}
-	walk(gjson.ParseBytes(body), "")
+	walk(ojson.ParseBytes(body), "")
 	return out
 }
 
@@ -120,16 +119,17 @@ func (r *CodexFileRegistry) resolveHostedFileReferences(ctx context.Context, bod
 	if len(replacements) == 0 && !fReq.Local {
 		return ctx, body, nil
 	}
+	doc := ojson.NewDoc(body)
 	for _, p := range ImageSlots(body) {
-		id := gjson.GetBytes(body, p+".file_id").String()
+		id := ojson.GetBytes(body, p+".file_id").String()
 		if value, ok := replacements[id]; ok {
-			body, err = sjson.SetBytes(body, p+".file_id", value)
+			err = doc.Set(p+".file_id", value)
 			if err != nil {
 				return ctx, nil, err
 			}
 		}
 	}
-	return WithFileRequest(ctx, fReq), body, nil
+	return WithFileRequest(ctx, fReq), doc.Bytes(), nil
 }
 
 func ContainsLocalFileID(body []byte) bool {

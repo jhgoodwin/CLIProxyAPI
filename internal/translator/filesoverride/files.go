@@ -4,12 +4,13 @@ package filesoverride
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 	"strings"
 	"sync"
 
+	"github.com/MoeForge/moego/ojson"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	claudechat "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/chat-completions"
 	clauderesp "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/responses"
@@ -21,8 +22,6 @@ import (
 	openainative "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/openai/openai/chat-completions"
 	openairesp "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/openai/openai/responses"
 	sdk "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const Marker = "__cpa_hosted_files"
@@ -88,9 +87,10 @@ func convertResponsesToClaudeContext(ctx context.Context, model string, body []b
 
 // claudeIdentity retains the registry's original missing-route model normalization.
 func claudeIdentity(model string, body []byte, _ bool) ([]byte, error) {
-	if model != "" && gjson.GetBytes(body, "model").String() != model {
-		if updated, err := sjson.SetBytes(body, "model", model); err == nil {
-			return updated, nil
+	if model != "" && ojson.GetBytes(body, "model").String() != model {
+		doc := ojson.NewDoc(body)
+		if err := doc.Set("model", model); err == nil {
+			return doc.Bytes(), nil
 		}
 	}
 	return body, nil

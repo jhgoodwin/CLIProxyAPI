@@ -1,8 +1,8 @@
 package helps
 
 import (
-	"encoding/json"
 	"fmt"
+	"github.com/MoeForge/moego/json"
 )
 
 // ValidateOpenAIFilePlacement accepts file IDs only in Responses message image content.

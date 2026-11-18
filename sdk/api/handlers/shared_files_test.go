@@ -3,7 +3,6 @@ package handlers
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -11,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/anthropicfiles"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
-	"github.com/tidwall/gjson"
 )
 
 func sharedFilesFixture(t *testing.T) (*BaseAPIHandler, *anthropicfiles.Store, string, []byte, *time.Time) {
@@ -59,12 +59,12 @@ func TestSharedFilesSameIDAcrossProtocols(t *testing.T) {
 			if helps.ContainsLocalFileID(resolved) {
 				t.Fatal("local ID leaked")
 			}
-			if gjson.GetBytes(resolved, "model").String() != "arbitrary-text-model" || gjson.GetBytes(resolved, "stream").Raw != gjson.GetBytes(body, "stream").Raw {
+			if ojson.GetBytesNoCopy(resolved, "model").String() != "arbitrary-text-model" || ojson.GetBytesNoCopy(resolved, "stream").Raw != ojson.GetBytesNoCopy(body, "stream").Raw {
 				t.Fatal("model or stream changed")
 			}
-			encoded := gjson.GetBytes(resolved, tc.dataPath).String()
+			encoded := ojson.GetBytesNoCopy(resolved, tc.dataPath).String()
 			if tc.mimePath != "" {
-				if gjson.GetBytes(resolved, tc.mimePath).String() != "image/jpeg" {
+				if ojson.GetBytesNoCopy(resolved, tc.mimePath).String() != "image/jpeg" {
 					t.Fatal("original MIME lost")
 				}
 			} else {
@@ -205,7 +205,7 @@ func TestSharedFilesNativeAttemptReadsAndMixedIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if helps.ContainsLocalFileID(payload) || gjson.GetBytes(payload, "input.0.content.1.file_id").String() != "file-upstream" {
+		if helps.ContainsLocalFileID(payload) || ojson.GetBytesNoCopy(payload, "input.0.content.1.file_id").String() != "file-upstream" {
 			t.Fatal("local leak or upstream ID changed")
 		}
 		if err := helps.ValidateFilePayload(attempt, payload); err != nil {

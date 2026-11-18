@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -115,6 +116,37 @@ func TestRequiredPolicyRunsAfterRewritersAndCannotBeSkipped(t *testing.T) {
 	}
 }
 
+func TestRequiredPolicyRawPatcherStillRunsPolicy(t *testing.T) {
+	for _, beforeAuth := range []bool{true, false} {
+		checked := false
+		policy := requiredPolicyRecord("tenant", requestInterceptorFunc(func(_ context.Context, req pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+			checked = true
+			if string(req.Body) != `{"value":"patched"}` {
+				t.Fatalf("policy body = %s", req.Body)
+			}
+			return pluginapi.RequestInterceptResponse{Terminate: true, StatusCode: http.StatusForbidden}, nil
+		}))
+		policy.plugin.SchemaVersion = pluginabi.SchemaVersionRequestInterceptorBodyPatch
+		patcher := funcRequestBodyPatcher(func(context.Context, []byte) (pluginapi.RequestBodyPatchResponse, error) {
+			return pluginapi.RequestBodyPatchResponse{Edits: []pluginapi.RequestBodyEdit{{Start: 10, End: 18, Replacement: "patched"}}}, nil
+		})
+		policy.plugin.Capabilities.RequestBodyPatcherBefore = patcher
+		policy.plugin.Capabilities.RequestBodyPatcherAfter = patcher
+		h := newHostWithRecords(policy)
+		requirePolicyConfig(h, "tenant")
+		req := pluginapi.RequestInterceptRequest{Body: []byte(`{"value":"original"}`)}
+		var response pluginapi.RequestInterceptResponse
+		if beforeAuth {
+			response = h.InterceptRequestBeforeAuthExcept(context.Background(), req, "tenant")
+		} else {
+			response = h.InterceptRequestAfterAuthExcept(context.Background(), req, "tenant")
+		}
+		if !checked || !response.Terminate || response.StatusCode != http.StatusForbidden {
+			t.Fatalf("policy skipped: checked=%v response=%#v", checked, response)
+		}
+	}
+}
+
 func TestRequiredPolicyReloadDuringInterceptionRejects(t *testing.T) {
 	var h *Host
 	policy := requiredPolicyRecord("tenant", passingPolicy())
@@ -185,6 +217,26 @@ func TestRequiredPolicyAllowsAuthenticatedQuotaSummaryInEveryMode(t *testing.T) 
 		if _, err := a.Authenticate(context.Background(), httptest.NewRequest(http.MethodPost, "/v1/quota", nil)); err == nil || calls != before {
 			t.Fatalf("%s: POST /v1/quota reached authentication", mode)
 		}
+	}
+}
+
+func TestRequiredPolicyFrontendAuthHonorsOmitBody(t *testing.T) {
+	seen := false
+	record := requiredPolicyRecord("tenant", passingPolicy())
+	record.plugin.SchemaVersion = pluginabi.SchemaVersionFrontendAuthOmitBody
+	record.plugin.Capabilities.FrontendAuthProviderOmitBody = true
+	record.plugin.Capabilities.FrontendAuthProvider = frontendAuthProviderFunc{identifier: "tenant", authenticate: func(_ context.Context, req pluginapi.FrontendAuthRequest) (pluginapi.FrontendAuthResponse, error) {
+		seen = true
+		if len(req.Body) != 0 || len(req.DecodedBody) != 0 {
+			t.Fatal("required auth ignored omit-body capability")
+		}
+		return pluginapi.FrontendAuthResponse{Authenticated: true, Principal: "tenant"}, nil
+	}}
+	h := newHostWithRecords(record)
+	requirePolicyConfig(h, "tenant")
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"input":"private"}`))
+	if _, err := (&requiredPolicyAccess{host: h}).Authenticate(context.Background(), req); err != nil || !seen {
+		t.Fatalf("seen=%v auth error=%v", seen, err)
 	}
 }
 

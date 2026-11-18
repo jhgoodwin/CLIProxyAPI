@@ -68,6 +68,8 @@ docs/*
 !docs/deepseek-files.md
 !docs/native-files-specializations.md
 !docs/openai-files.md
+!docs/websocket-tunnel.md
+!docs/websocket-tunnel_CN.md
 AGENTS.md
 CLAUDE.md
 GEMINI.md

@@ -1,11 +1,12 @@
 package registry
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MoeForge/moego/json"
 )
 
 func discoveryBool(v bool) *bool { return &v }

@@ -3,8 +3,8 @@ package helps
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/ojson"
 	"io"
 	"net/http"
 	"strings"
@@ -62,7 +62,7 @@ func TestPrepareOpenAIFilePayloadNativeResponses(t *testing.T) {
 		t.Fatalf("attempt upload isolation/dedup failed: uploads=%d err=%v", uploads, err)
 	}
 	for i := range 2 {
-		part := gjson.GetBytes(out, "input.0.content").Array()[i]
+		part := ojson.GetBytes(out, "input.0.content").Array()[i]
 		if part.Get("type").String() != "input_image" || part.Get("file_id").String() != "file-selected" || part.Get("image_url").Exists() {
 			t.Fatalf("native Responses image changed: %s", out)
 		}

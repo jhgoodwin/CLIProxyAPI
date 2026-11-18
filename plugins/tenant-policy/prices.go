@@ -3,12 +3,13 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	log "github.com/sirupsen/logrus"
 	"io"
 	"os"
+
+	"github.com/MoeForge/moego/json"
+	log "github.com/sirupsen/logrus"
 )
 
 // importPrices validates and saves a local LiteLLM snapshot. Fetching and choosing

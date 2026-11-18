@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/modelsource"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/modelsource"
 )
 
 func TestFetchLastGoodConditionalEmptyAndFailure(t *testing.T) {

@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 func TestClaudeFilesUploadBeforeInference(t *testing.T) {
@@ -59,7 +59,7 @@ func TestClaudeFilesUploadBeforeInference(t *testing.T) {
 							t.Error("inference preceded upload")
 						}
 						body, _ := io.ReadAll(r.Body)
-						if gjson.GetBytes(body, "messages.0.content.0.source.file_id").String() != "file_remote" || strings.Contains(string(body), "base64") || strings.Contains(string(body), "file-cpa-") {
+						if ojson.GetBytes(body, "messages.0.content.0.source.file_id").String() != "file_remote" || strings.Contains(string(body), "base64") || strings.Contains(string(body), "file-cpa-") {
 							t.Errorf("payload=%s", body)
 						}
 						if !strings.Contains(r.Header.Get("Anthropic-Beta"), "files-api-2025-04-14") {

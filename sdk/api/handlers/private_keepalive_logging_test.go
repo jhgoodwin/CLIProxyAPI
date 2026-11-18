@@ -88,6 +88,9 @@ func TestPrivateFilesKeepAliveSerializesLoggingSuppression(t *testing.T) {
 					if private {
 						body = fmt.Sprintf(`{"stream":false,"input":[{"content":[{"type":"input_image","file_id":%q}]}]}`, id)
 					}
+					// Force the error-only capture past its 1 MiB memory threshold
+					// before keepalive races privacy suppression and disk cleanup.
+					body = strings.TrimSuffix(body, "}") + `,"capture_padding":"` + strings.Repeat("x", (1<<20)+1) + `"}`
 					failure := &originalPrivateFailure{body: `{"error":{"message":"original keepalive upstream diagnostic","type":"rate_limit_error","code":"synthetic_limit"}}`, headers: http.Header{"Retry-After": {"23"}}, retry: 23 * time.Second}
 					router := gin.New()
 					router.Use(func(c *gin.Context) { gate.ResponseWriter = c.Writer; c.Writer = gate; c.Next() })

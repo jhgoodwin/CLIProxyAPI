@@ -1,6 +1,6 @@
 package helps
 
-import "regexp"
+import "github.com/MoeForge/moego/regexp"
 
 // Anthropic local file IDs are namespaced by the authenticated principal.
 // Recognize only the proxy format; upstream file IDs must remain usable.

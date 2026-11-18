@@ -2,12 +2,12 @@ package executor
 
 import (
 	"context"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +35,7 @@ func TestOpenAICompatAnthropicFinalPayloadLimits(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					called = true
 					body, _ := io.ReadAll(r.Body)
-					if gjson.GetBytes(body, "max_tokens").Int() != 80 || gjson.GetBytes(body, "reasoning_effort").String() != "max" {
+					if ojson.GetBytes(body, "max_tokens").Int() != 80 || ojson.GetBytes(body, "reasoning_effort").String() != "max" {
 						t.Errorf("final override lost: %s", body)
 					}
 					if stream {

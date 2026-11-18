@@ -96,6 +96,15 @@ func (s *privateResponseStreamSink) WriteAPIWebsocketTimeline(body []byte) error
 	s.sink.record("stream-api-timeline", body)
 	return nil
 }
+func (s *privateResponseStreamSink) WriteAPIResponseErrors(failures []*interfaces.ErrorMessage) error {
+	s.sink.record("stream-api-errors")
+	for _, failure := range failures {
+		if failure != nil && failure.Error != nil {
+			s.sink.record("stream-api-error", []byte(failure.Error.Error()))
+		}
+	}
+	return nil
+}
 func (s *privateResponseStreamSink) SetFirstChunkTimestamp(time.Time) {}
 func (s *privateResponseStreamSink) Close() error                     { s.sink.record("stream-close"); return nil }
 
@@ -136,6 +145,9 @@ func TestResolvedPrivateFilesSuppressDownstreamLogs(t *testing.T) {
 								body = fmt.Sprintf(`{"messages":[{"content":[{"type":"image","source":{"type":"file","file_id":%q}}]}]}`, id)
 							}
 						}
+						// Exceed the error-only capture's 1 MiB memory threshold so cleanup
+						// assertions exercise an allocated disk spool before privacy recognition.
+						body = strings.TrimSuffix(body, "}") + `,"capture_padding":"` + strings.Repeat("x", (1<<20)+1) + `"}`
 						failure := &originalPrivateFailure{body: `{"error":{"message":"original private upstream diagnostic","type":"rate_limit_error","code":"synthetic_limit"}}`, headers: http.Header{"Retry-After": {"23"}}, retry: 23 * time.Second}
 						router := gin.New()
 						router.Use(middleware.RequestLoggingMiddleware(sink))

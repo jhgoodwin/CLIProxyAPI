@@ -1,8 +1,9 @@
 package pluginapi
 
 import (
-	"encoding/json"
 	"time"
+
+	"github.com/MoeForge/moego/json"
 )
 
 // ModelCatalogResponse is a read-only, public-safe snapshot of available models.

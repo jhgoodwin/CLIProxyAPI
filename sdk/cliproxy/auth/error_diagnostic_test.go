@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -47,6 +47,10 @@ func TestPrivateErrorDiagnosticResultJSONExcludesRuntimeOptions(t *testing.T) {
 			SourceFormat: "openai", ResponseFormat: "claude", Metadata: map[string]any{"hint": "safe-value"},
 			RequestAfterAuthInterceptorRequired: true, ProviderPoolAuthIDs: []string{"auth-id"},
 			ProxyURL: "http://proxy.invalid",
+			RequestBeforeAuthInterceptor: func(context.Context, cliproxyexecutor.RequestAfterAuthInterceptRequest) cliproxyexecutor.RequestAfterAuthInterceptResponse {
+				t.Fatal("serialization invoked the before-auth interceptor")
+				return cliproxyexecutor.RequestAfterAuthInterceptResponse{}
+			},
 			RequestAfterAuthInterceptor: func(context.Context, cliproxyexecutor.RequestAfterAuthInterceptRequest) cliproxyexecutor.RequestAfterAuthInterceptResponse {
 				t.Fatal("serialization invoked the interceptor")
 				return cliproxyexecutor.RequestAfterAuthInterceptResponse{}
@@ -75,7 +79,7 @@ func TestPrivateErrorDiagnosticResultJSONExcludesRuntimeOptions(t *testing.T) {
 		for i := 0; i < optionValue.NumField(); i++ {
 			name := optionValue.Type().Field(i).Name
 			switch name {
-			case "RequestAfterAuthInterceptor", "WebSocketResponseObserver", "ExecutionLifecycle":
+			case "RequestBeforeAuthInterceptor", "RequestAfterAuthInterceptor", "WebSocketResponseObserver", "ExecutionLifecycle":
 				if _, exists := options[name]; exists {
 					t.Fatalf("runtime-only option %s was serialized", name)
 				}
@@ -101,7 +105,7 @@ func TestPrivateErrorDiagnosticResultJSONExcludesRuntimeOptions(t *testing.T) {
 			t.Fatalf("result fields changed during serialization: %+v", decoded)
 		}
 	}
-	if result.Error.Message != privateDiagnosticPoison || result.Options.RequestAfterAuthInterceptor == nil ||
+	if result.Error.Message != privateDiagnosticPoison || result.Options.RequestBeforeAuthInterceptor == nil || result.Options.RequestAfterAuthInterceptor == nil ||
 		result.Options.WebSocketResponseObserver == nil || result.Options.ExecutionLifecycle == nil {
 		t.Fatal("serialization mutated live execution state")
 	}

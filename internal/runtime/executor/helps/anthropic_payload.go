@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 type anthropicPayloadKey struct{}
@@ -26,21 +26,21 @@ func ValidateAnthropicPayload(ctx context.Context, body []byte) error {
 	if !ok {
 		return nil
 	}
-	if !gjson.ValidBytes(body) {
+	if !ojson.ValidBytes(body) {
 		return fmt.Errorf("invalid final Anthropic upstream payload")
 	}
-	token := gjson.GetBytes(body, "max_completion_tokens")
-	other := gjson.GetBytes(body, "max_tokens")
+	token := ojson.GetBytes(body, "max_completion_tokens")
+	other := ojson.GetBytes(body, "max_tokens")
 	if token.Exists() && other.Exists() {
 		return fmt.Errorf("conflicting final output limits")
 	}
 	if !token.Exists() {
 		token = other
 	}
-	if !token.Exists() || token.Type != gjson.Number || token.Float() != float64(token.Int()) || token.Int() <= 0 || token.Int() > int64(limits.MaxOutput) {
+	if !token.Exists() || token.Type != ojson.Number || token.Float() != float64(token.Int()) || token.Int() <= 0 || token.Int() > int64(limits.MaxOutput) {
 		return fmt.Errorf("final output limit exceeds configured Anthropic capability")
 	}
-	effort := gjson.GetBytes(body, "reasoning_effort")
+	effort := ojson.GetBytes(body, "reasoning_effort")
 	if effort.Exists() {
 		s := effort.String()
 		if s != "none" && s != "auto" && s != "low" && s != "high" && s != "max" {

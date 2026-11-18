@@ -5,16 +5,16 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 // RecordFileSendDiagnostics exposes counts only, immediately before HTTP transport.
 func RecordFileSendDiagnostics(ctx context.Context, body []byte, owner string) {
 	c := ginContextFrom(ctx)
-	if c == nil || c.Request.Header.Get(FileProbePrivacyHeader) != "1" {
+	if c == nil || c.Request == nil || c.Request.Header.Get(FileProbePrivacyHeader) != "1" {
 		return
 	}
-	input := gjson.GetBytes(body, "input").Array()
+	input := ojson.GetBytes(body, "input").Array()
 	types := map[string]int{}
 	for _, item := range input {
 		for _, field := range []string{"content", "output"} {

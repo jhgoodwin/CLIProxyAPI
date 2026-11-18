@@ -1,10 +1,11 @@
 package modelsource
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/MoeForge/moego/json"
 )
 
 func mustDecode(t *testing.T, kind, raw string) Page {
