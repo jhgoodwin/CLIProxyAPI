@@ -58,6 +58,7 @@ auths/*
 docs/*
 !docs/management-api-v8.md
 !docs/tenant-policy.md
+!docs/upstream-required-frontend-auth.md
 !docs/codex-files-prototype.md
 !docs/files.md
 !docs/claude-files.md
