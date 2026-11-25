@@ -103,6 +103,70 @@ func TestRegisterModelsForAuthCodexConfigurationUpdate(t *testing.T) {
 	}
 }
 
+func TestRegisterModelsForAuthCodexDiscoveryOutputLimit(t *testing.T) {
+	const modelID = "gpt-6.2-sol-fast"
+	var planLimit int
+	for _, model := range internalregistry.GetCodexProModels() {
+		if model.ID == modelID {
+			planLimit = model.MaxCompletionTokens
+			break
+		}
+	}
+	if planLimit <= 0 {
+		t.Fatalf("Codex Pro catalog has no completion limit for %q", modelID)
+	}
+
+	const apiKey = "codex-discovery-test-key"
+	prefix := t.Name()
+	publicID := prefix + "/" + modelID
+	oauthID, apiKeyID := prefix+"-oauth", prefix+"-apikey"
+	modelRegistry := internalregistry.GetGlobalRegistry()
+	t.Cleanup(func() {
+		modelRegistry.UnregisterClient(oauthID)
+		modelRegistry.UnregisterClient(apiKeyID)
+	})
+	cfg := &config.Config{CodexKey: []config.CodexKey{{APIKey: apiKey}}}
+	cfg.ForceModelPrefix = true
+	service := &Service{cfg: cfg}
+	ctx := context.Background()
+
+	assertDiscoveryLimit := func(routes, limit int, source string) {
+		t.Helper()
+		for _, model := range modelRegistry.GetAvailableDiscoveryModelInfos() {
+			if model.ID != publicID {
+				continue
+			}
+			d := model.DiscoveryMetadata
+			if d.Coverage.RouteCount != routes || d.Capabilities.MaxOutputTokens != limit || d.Provenance["max_output_tokens"].Source != source {
+				t.Fatalf("%s: want %d routes, output limit %d, source %q; got %d routes, output limit %d, source %q", publicID, routes, limit, source, d.Coverage.RouteCount, d.Capabilities.MaxOutputTokens, d.Provenance["max_output_tokens"].Source)
+			}
+			return
+		}
+		t.Fatalf("%s missing from discovery", publicID)
+	}
+
+	service.registerModelsForAuth(ctx, &coreauth.Auth{
+		ID: oauthID, Provider: "codex", Status: coreauth.StatusActive, Prefix: prefix,
+		Attributes: map[string]string{
+			coreauth.AttributeAuthKind: coreauth.AuthKindOAuth,
+			"plan_type":                "pro",
+		},
+	})
+	assertDiscoveryLimit(1, planLimit, "maintained-catalog")
+
+	// The default API-key inventory uses the same IDs, but is not plan evidence.
+	service.registerModelsForAuth(ctx, &coreauth.Auth{
+		ID: apiKeyID, Provider: "codex", Status: coreauth.StatusActive, Prefix: prefix,
+		Attributes: map[string]string{
+			coreauth.AttributeAPIKey: apiKey, coreauth.AttributeConfigIndex: "0",
+			coreauth.AttributeSource: "config:codex:test",
+		},
+	})
+	assertDiscoveryLimit(2, 0, "")
+	modelRegistry.UnregisterClient(oauthID)
+	assertDiscoveryLimit(1, 0, "")
+}
+
 func TestRegisterModelsForAuthCodexAPIKeyModels(t *testing.T) {
 	defaultModels := internalregistry.GetCodexProModels()
 	if len(defaultModels) == 0 {

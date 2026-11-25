@@ -105,6 +105,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	}
 	published := true
 	var models []*ModelInfo
+	var codexPlanCatalog bool
 	switch provider {
 	case constant.Gemini:
 		models = registry.GetGeminiModels()
@@ -183,6 +184,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			break
 		}
 
+		codexPlanCatalog = true
 		codexPlanType := ""
 		if a.Attributes != nil {
 			codexPlanType = strings.TrimSpace(a.Attributes["plan_type"])
@@ -340,7 +342,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	}
 	models = s.synchronizeSourceModels(ctx, cfg, a, provider, models)
 	models = applyExcludedModels(models, excluded)
-	models = enrichMaintainedDiscoveryModels(provider, models)
+	models = enrichMaintainedDiscoveryModels(provider, models, codexPlanCatalog)
 	models = applyOAuthModelAliasForAuth(cfg, provider, authKind, a.Attributes, models)
 	if ctx.Err() != nil {
 		return true

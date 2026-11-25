@@ -8,9 +8,9 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 )
 
-// enrichMaintainedDiscoveryModels uses the raw snapshots, never the normalized
-// runtime catalogs: normalization can merge variants and manufacture defaults.
-func enrichMaintainedDiscoveryModels(provider string, models []*ModelInfo) []*ModelInfo {
+// enrichMaintainedDiscoveryModels reads raw discovery snapshots to avoid
+// normalized defaults. Codex plan routes also supply explicit completion limits.
+func enrichMaintainedDiscoveryModels(provider string, models []*ModelInfo, codexPlanCatalog bool) []*ModelInfo {
 	var data []byte
 	var revision uint64
 	switch provider {
@@ -21,10 +21,10 @@ func enrichMaintainedDiscoveryModels(provider string, models []*ModelInfo) []*Mo
 	default:
 		return models
 	}
-	return enrichMaintainedDiscoverySnapshot(provider, models, data, revision)
+	return enrichMaintainedDiscoverySnapshot(provider, models, data, revision, codexPlanCatalog)
 }
 
-func enrichMaintainedDiscoverySnapshot(provider string, models []*ModelInfo, data []byte, revision uint64) []*ModelInfo {
+func enrichMaintainedDiscoverySnapshot(provider string, models []*ModelInfo, data []byte, revision uint64, codexPlanCatalog bool) []*ModelInfo {
 	if models == nil {
 		return nil
 	}
@@ -57,6 +57,11 @@ func enrichMaintainedDiscoverySnapshot(provider string, models []*ModelInfo, dat
 		}
 		clone := *model
 		clone.DiscoveryMetadata = maintainedDiscoveryMetadata(provider, row, revision)
+		// The selected plan catalog supplies this limit independently of the client template.
+		if provider == "codex" && codexPlanCatalog && model.MaxCompletionTokens > 0 {
+			clone.DiscoveryMetadata.Capabilities.MaxOutputTokens = model.MaxCompletionTokens
+			clone.DiscoveryMetadata.Provenance["max_output_tokens"] = registry.FieldProvenance{Source: "maintained-catalog"}
+		}
 		applyMaintainedDiscoveryOverrides(&clone, model)
 		out[i] = &clone
 	}
