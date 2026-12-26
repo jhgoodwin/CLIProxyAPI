@@ -1,11 +1,13 @@
 package pluginhost
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"strings"
 
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -19,6 +21,8 @@ func (h *Host) requiredPolicyState() (required bool, unavailable bool) {
 	}
 	h.mu.Lock()
 	cfg := h.runtimeConfig
+	pending := h.requiredPolicyConfigPending
+	applyGeneration := h.configApplyGeneration
 	ids := make(map[string]bool)
 	globallyEnabled := cfg != nil && cfg.Plugins.Enabled
 	if cfg != nil {
@@ -32,11 +36,14 @@ func (h *Host) requiredPolicyState() (required bool, unavailable bool) {
 	if len(ids) == 0 {
 		return false, false
 	}
+	if pending {
+		return true, true
+	}
 	records := h.activeRecords()
 	for id, enabled := range ids {
 		found := false
 		for _, record := range records {
-			if record.id == id && record.plugin.SchemaVersion >= pluginabi.SchemaVersionRequiredPolicy && enabled && !h.isPluginFused(id) && h.recordCurrent(record) && record.plugin.Capabilities.RequestInterceptor != nil && record.plugin.Capabilities.FrontendAuthProvider != nil && record.plugin.Capabilities.FrontendAuthProviderExclusive && record.plugin.Capabilities.RequestInterceptorRequired {
+			if record.id == id && record.applyGeneration == applyGeneration && record.plugin.SchemaVersion >= pluginabi.SchemaVersionRequiredPolicy && enabled && !h.isPluginFused(id) && h.recordCurrent(record) && record.plugin.Capabilities.RequestInterceptor != nil && record.plugin.Capabilities.FrontendAuthProvider != nil && record.plugin.Capabilities.FrontendAuthProviderExclusive && record.plugin.Capabilities.RequestInterceptorRequired {
 				found = true
 				break
 			}
@@ -86,6 +93,12 @@ func (a *requiredPolicyAccess) Authenticate(ctx context.Context, req *http.Reque
 			adapter := &accessAdapter{host: a.host, pluginID: record.id, path: record.path, version: record.version, provider: caps.FrontendAuthProvider, omitBody: frontendAuthOmitsBody(record)}
 			result, errAuth := adapter.Authenticate(ctx, req)
 			if errAuth == nil && result != nil {
+				if !a.host.requiredRecordCurrent(record) {
+					return nil, sdkaccess.NewInternalAuthError("required request policy unavailable", nil)
+				}
+				if stillRequired, unavailable := a.host.requiredPolicyState(); !stillRequired || unavailable {
+					return nil, sdkaccess.NewInternalAuthError("required request policy unavailable", nil)
+				}
 				return result, nil
 			}
 			return nil, sdkaccess.NewInvalidCredentialError()
@@ -138,6 +151,12 @@ func (a *requiredPolicyAccess) ReauthorizeDelegatedPrincipal(ctx context.Context
 			}
 			result, err := adapter.authenticate(ctx, req, principal)
 			if err != nil || result == nil || result.Principal != principal {
+				return nil, sdkaccess.NewInvalidCredentialError()
+			}
+			if !a.host.requiredRecordCurrent(record) {
+				return nil, sdkaccess.NewInvalidCredentialError()
+			}
+			if stillRequired, unavailable := a.host.requiredPolicyState(); !stillRequired || unavailable {
 				return nil, sdkaccess.NewInvalidCredentialError()
 			}
 			return result, nil
@@ -225,4 +244,181 @@ func identityAPIPath(method, path string) bool {
 		return method == http.MethodGet
 	}
 	return strings.HasPrefix(path, "/v1beta/models/")
+}
+
+// InterceptRequiredRequestBeforeAuth runs only mandatory request policy
+// plugins (including their raw body patchers) for the before-auth phase. The
+// boolean reports whether mandatory policy enforcement is active.
+func (h *Host) InterceptRequiredRequestBeforeAuth(ctx context.Context, req pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, bool) {
+	return h.interceptRequiredRequest(ctx, req, true)
+}
+
+// InterceptRequiredRequestAfterAuth runs only mandatory request policy
+// plugins (including their raw body patchers) for the after-auth phase. The
+// boolean reports whether mandatory policy enforcement is active.
+func (h *Host) InterceptRequiredRequestAfterAuth(ctx context.Context, req pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, bool) {
+	return h.interceptRequiredRequest(ctx, req, false)
+}
+
+func (h *Host) interceptRequiredRequest(ctx context.Context, req pluginapi.RequestInterceptRequest, beforeAuth bool) (pluginapi.RequestInterceptResponse, bool) {
+	if h == nil {
+		return pluginapi.RequestInterceptResponse{}, false
+	}
+	if _, unavailable := h.requiredPolicyState(); unavailable {
+		return policyUnavailableResponse(), true
+	}
+	configuredRequired := h.configuredRequiredIDs()
+	records := h.activeRecords()
+	requiredRecords := make([]capabilityRecord, 0, len(records))
+	for _, record := range records {
+		if record.plugin.Capabilities.RequestInterceptorRequired || configuredRequired[record.id] {
+			requiredRecords = append(requiredRecords, record)
+		}
+	}
+	if len(configuredRequired) == 0 && len(requiredRecords) == 0 {
+		return pluginapi.RequestInterceptResponse{}, false
+	}
+	req.Principal = sdkaccess.AuthenticatedPrincipal(ctx)
+	current := pluginapi.RequestInterceptResponse{
+		Headers: cloneHeader(req.Headers),
+	}
+	currentBase := req.Body
+	bodyModified := false
+	patchMethod := "RequestBodyPatcher.PatchRequestBodyAfterAuth"
+	method := "RequestInterceptor.InterceptRequestAfterAuth"
+	if beforeAuth {
+		patchMethod = "RequestBodyPatcher.PatchRequestBodyBeforeAuth"
+		method = "RequestInterceptor.InterceptRequestBeforeAuth"
+	}
+	appliedRequired := make(map[string]bool)
+	for _, record := range requiredRecords {
+		if !record.plugin.Capabilities.RequestInterceptorRequired ||
+			record.plugin.SchemaVersion < pluginabi.SchemaVersionRequiredPolicy ||
+			record.plugin.Capabilities.RequestInterceptor == nil ||
+			h.isPluginFused(record.id) || !h.requiredRecordCurrent(record) {
+			return policyUnavailableResponse(), true
+		}
+		patcher := requestRecordBodyPatcher(record, beforeAuth)
+		interceptor := record.plugin.Capabilities.RequestInterceptor
+		if patcher != nil && len(currentBase) > 0 {
+			patchInput := requestPatcherInputBody(patcher, currentBase)
+			patchResp, okPatch := h.callRequestBodyPatcher(ctx, record, patchMethod, patcher, patchInput)
+			if !okPatch {
+				return policyUnavailableResponse(), true
+			}
+			if len(patchResp.Edits) > 0 {
+				patched, modified, errPatch := applyRequestBodyEdits(currentBase, patchResp.Edits)
+				if errPatch != nil {
+					return policyUnavailableResponse(), true
+				}
+				if modified {
+					currentBase = patched
+					bodyModified = true
+				}
+			}
+		}
+		nextReq := req
+		nextReq.ProviderPoolAuthIDs = append([]string(nil), req.ProviderPoolAuthIDs...)
+		nextReq.ProviderPoolQuota = append([]pluginapi.ProviderQuotaObservation(nil), req.ProviderPoolQuota...)
+		for i := range nextReq.ProviderPoolQuota {
+			nextReq.ProviderPoolQuota[i].Signals = cloneStringMap(nextReq.ProviderPoolQuota[i].Signals)
+		}
+		nextReq.Headers = cloneHeader(current.Headers)
+		if requestInterceptorOmitsBody(record, beforeAuth) {
+			nextReq.Body = nil
+		} else if len(currentBase) > 0 {
+			nextReq.Body = requestInterceptorInputBody(interceptor, currentBase)
+		} else {
+			nextReq.Body = nil
+		}
+		nextReq.Metadata = cloneInterceptorMetadata(req.Metadata)
+		if nextReq.CallerScope == "" {
+			if scope, ok := nextReq.Metadata[coreexecutor.CallerScopeMetadataKey].(string); ok {
+				nextReq.CallerScope = strings.TrimSpace(scope)
+			}
+		} else if _, ok := nextReq.Metadata[coreexecutor.CallerScopeMetadataKey]; !ok {
+			if nextReq.Metadata == nil {
+				nextReq.Metadata = make(map[string]any, 1)
+			}
+			nextReq.Metadata[coreexecutor.CallerScopeMetadataKey] = strings.TrimSpace(nextReq.CallerScope)
+		}
+		if current.Path != "" {
+			if nextReq.Metadata == nil {
+				nextReq.Metadata = make(map[string]any, 1)
+			}
+			nextReq.Metadata[coreexecutor.RequestPathMetadataKey] = current.Path
+		}
+		var resp pluginapi.RequestInterceptResponse
+		var ok bool
+		if beforeAuth {
+			resp, ok = h.callRequestInterceptor(ctx, record, method, func(callCtx context.Context, callReq pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+				return interceptor.InterceptRequestBeforeAuth(callCtx, callReq)
+			}, nextReq)
+		} else {
+			resp, ok = h.callRequestInterceptor(ctx, record, method, func(callCtx context.Context, callReq pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+				return interceptor.InterceptRequestAfterAuth(callCtx, callReq)
+			}, nextReq)
+		}
+		if !ok || !h.requiredRecordCurrent(record) || h.isPluginFused(record.id) {
+			return policyUnavailableResponse(), true
+		}
+		appliedRequired[record.id] = true
+		current.Headers = mergeHeaders(current.Headers, resp.Headers, resp.ClearHeaders)
+		if len(resp.ClearHeaders) > 0 {
+			current.ClearHeaders = append(current.ClearHeaders, resp.ClearHeaders...)
+		}
+		if len(resp.Body) > 0 {
+			currentBase = requestInterceptorOutputBody(interceptor, resp.Body)
+			bodyModified = true
+		} else if edits := requestInterceptResponseEdits(resp); len(edits) > 0 && len(currentBase) > 0 {
+			patched, modified, errPatch := applyRequestBodyEdits(currentBase, edits)
+			if errPatch != nil {
+				return policyUnavailableResponse(), true
+			}
+			if modified {
+				currentBase = patched
+				bodyModified = true
+			}
+		}
+		if strings.TrimSpace(resp.Path) != "" {
+			current.Path = strings.TrimSpace(resp.Path)
+		}
+		if resp.Terminate {
+			current.Terminate = true
+			if !beforeAuth {
+				current.TerminateScope = resp.TerminateScope
+			}
+			current.StatusCode = resp.StatusCode
+			current.ResponseHeaders = cloneHeader(resp.ResponseHeaders)
+			current.ResponseBody = adapterBody(resp.ResponseBody, interceptor)
+			break
+		}
+	}
+	for id := range configuredRequired {
+		if !appliedRequired[id] {
+			return policyUnavailableResponse(), true
+		}
+	}
+	for _, record := range requiredRecords {
+		if !appliedRequired[record.id] {
+			return policyUnavailableResponse(), true
+		}
+	}
+	if len(current.ClearHeaders) > 0 && len(current.Headers) > 0 {
+		filtered := current.ClearHeaders[:0]
+		for _, key := range current.ClearHeaders {
+			if current.Headers.Values(key) == nil {
+				filtered = append(filtered, key)
+			}
+		}
+		if len(filtered) == 0 {
+			current.ClearHeaders = nil
+		} else {
+			current.ClearHeaders = filtered
+		}
+	}
+	if bodyModified {
+		current.Body = bytes.Clone(currentBase)
+	}
+	return current, true
 }

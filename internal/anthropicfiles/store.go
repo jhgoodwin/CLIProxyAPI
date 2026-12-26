@@ -199,6 +199,15 @@ func validID(id, hash string) bool {
 	_, err := hex.DecodeString(strings.ReplaceAll(id[5:], "_", ""))
 	return err == nil
 }
+
+// ValidIDFormat reports whether id has the durable file ID structure.
+func ValidIDFormat(id string) bool {
+	if len(id) != 5+64+1+16+1+32 || !strings.HasPrefix(id, "file_") || id[5+64] != '_' || id[5+64+1+16] != '_' {
+		return false
+	}
+	_, err := hex.DecodeString(id[5:5+64] + id[5+64+1:5+64+1+16] + id[5+64+1+16+1:])
+	return err == nil
+}
 func (s *Store) check(principal string) error {
 	if strings.TrimSpace(principal) == "" {
 		return ErrUnauthorized

@@ -9,19 +9,23 @@ func TestCodexCatalogPublicationNotifiesRegistration(t *testing.T) {
 	original, _ := GetCodexClientModelsSnapshot()
 	t.Cleanup(func() { _, _ = loadCodexClientModelsFromBytes(original, "restore") })
 	changed := append([]byte(nil), original...)
-	// Whitespace changes still advance the snapshot revision and must invalidate
-	// derived registration metadata even when runtime catalog behavior is unchanged.
+	// Whitespace changes advance the snapshot revision, but provider registration
+	// is only notified when derived Codex capability metadata changes.
 	changed = bytes.TrimSpace(changed)
 	changed = append(changed, '\n', ' ')
 	if bytes.Equal(changed, original) {
 		changed = append(changed, ' ')
 	}
+	revision := GetCodexClientModelsRevision()
 	providers, err := codexCatalogUpdater.publish(changed)
-	if err != nil || len(providers) != 1 || providers[0] != "codex" {
-		t.Fatalf("changed notification %v %v", providers, err)
+	if err != nil || len(providers) != 0 {
+		t.Fatalf("whitespace-only notification %v %v", providers, err)
+	}
+	if GetCodexClientModelsRevision() != revision+1 {
+		t.Fatal("whitespace-only catalog update did not advance revision")
 	}
 	providers, err = codexCatalogUpdater.publish(changed)
-	if err != nil || len(providers) != 0 {
+	if err != nil || len(providers) != 0 || GetCodexClientModelsRevision() != revision+1 {
 		t.Fatalf("unchanged notification %v %v", providers, err)
 	}
 }

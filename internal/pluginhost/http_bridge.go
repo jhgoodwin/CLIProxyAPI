@@ -21,14 +21,28 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/net/proxy"
 )
 
+// The transport sees every actual hop without changing the client's redirect
+// policy, credential filtering or response-body handling.
+type hostUsageTransport struct {
+	http.RoundTripper
+	observer *usage.UpstreamObserver
+}
+
+func (t hostUsageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.observer.ObserveHTTP(req)
+	return t.RoundTripper.RoundTrip(req)
+}
+
 type hostHTTPClient struct {
 	host            *Host
+	upstream        *usage.UpstreamObserver
 	auth            *coreauth.Auth
 	provider        string
 	requestProxyURL string
@@ -38,7 +52,7 @@ func (h *Host) newHTTPClient(auth *coreauth.Auth, providers ...string) pluginapi
 	return h.newHTTPClientWithProxy(auth, "", providers...)
 }
 
-func (h *Host) newHTTPClientWithProxy(auth *coreauth.Auth, requestProxyURL string, providers ...string) pluginapi.HostHTTPClient {
+func (h *Host) newHTTPClientWithProxy(auth *coreauth.Auth, requestProxyURL string, providers ...string) *hostHTTPClient {
 	provider := ""
 	if len(providers) > 0 {
 		provider = providers[0]
@@ -189,11 +203,23 @@ func (c *hostHTTPClient) doHTTP(ctx context.Context, req pluginapi.HTTPRequest) 
 	if client == nil {
 		client = &http.Client{}
 	}
+	clientCopy := *client
 	if req.DisableRedirects {
-		clientCopy := *client
 		clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		client = &clientCopy
 	}
+	// In-process executors own the client; RPC callbacks restore the call context.
+	observer := c.upstream
+	if observer == nil {
+		observer = usage.UpstreamObserverFromContext(ctx)
+	}
+	if observer != nil {
+		base := clientCopy.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		clientCopy.Transport = hostUsageTransport{RoundTripper: base, observer: observer}
+	}
+	client = &clientCopy
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
 	resp, errDo := client.Do(httpReq)
 	if errDo != nil {

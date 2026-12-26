@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/MoeForge/moego/ojson"
-	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	claudechat "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/chat-completions"
 	clauderesp "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/responses"
 	geminiclaude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/gemini/claude"
@@ -54,13 +53,13 @@ func Install() {
 			{from: "claude", to: "claude", fn: claudeIdentity},
 			{from: "gemini", to: "gemini", fn: gemininative.ConvertGeminiRequestToGemini},
 			{from: "openai", to: "openai", fn: openainative.ConvertOpenAIRequestToOpenAI},
-			{from: "openai", to: "claude", fn: claudechat.ConvertOpenAIRequestToClaude},
+			{from: "openai", to: "claude", ctxFn: convertOpenAIChatToClaudeContext},
 			{from: "openai-response", to: "claude", ctxFn: convertResponsesToClaudeContext},
 			{from: "openai", to: "gemini", fn: geminichat.ConvertOpenAIRequestToGemini},
 			{from: "openai-response", to: "gemini", fn: geminiresp.ConvertOpenAIResponsesRequestToGemini},
 			{from: "claude", to: "gemini", fn: geminiclaude.ConvertClaudeRequestToGemini},
-			{from: "claude", to: "openai", fn: openaiclaude.ConvertClaudeRequestToOpenAI},
-			{from: "openai-response", to: "openai", fn: openairesp.ConvertOpenAIResponsesRequestToOpenAIChatCompletions},
+			{from: "claude", to: "openai", ctxFn: convertClaudeToOpenAIContext},
+			{from: "openai-response", to: "openai", ctxFn: convertResponsesToOpenAIContext},
 		}
 		for _, pair := range pairs {
 			p := pair
@@ -83,6 +82,23 @@ func identity(_ string, body []byte, _ bool) ([]byte, error) { return body, nil 
 func convertResponsesToClaudeContext(ctx context.Context, model string, body []byte, stream bool) ([]byte, error) {
 	r := clauderesp.ConvertOpenAIResponsesRequestEnvelopeToClaude(ctx, sdk.RequestEnvelope{Model: model, Body: body, Stream: stream})
 	return r.Body, r.Err
+}
+
+// convertOpenAIChatToClaudeContext preserves the context-pinned system
+// placement policy used by the builtin OpenAI Chat to Claude envelope converter.
+func convertOpenAIChatToClaudeContext(ctx context.Context, model string, body []byte, stream bool) ([]byte, error) {
+	r := claudechat.ConvertOpenAIRequestEnvelopeToClaude(ctx, sdk.RequestEnvelope{Model: model, Body: body, Stream: stream})
+	return r.Body, r.Err
+}
+
+// convertClaudeToOpenAIContext preserves inline Chat tool media policy used by Copilot.
+func convertClaudeToOpenAIContext(ctx context.Context, model string, body []byte, stream bool) ([]byte, error) {
+	return openaiclaude.ConvertClaudeRequestToOpenAIEnvelope(ctx, model, body, stream)
+}
+
+// convertResponsesToOpenAIContext preserves inline Chat tool media policy used by Copilot.
+func convertResponsesToOpenAIContext(ctx context.Context, model string, body []byte, stream bool) ([]byte, error) {
+	return openairesp.ConvertOpenAIResponsesRequestToOpenAIChatCompletionsEnvelope(ctx, model, body, stream)
 }
 
 // claudeIdentity retains the registry's original missing-route model normalization.

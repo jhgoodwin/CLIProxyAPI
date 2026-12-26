@@ -81,8 +81,10 @@ type resultOptionsJSON struct {
 	Query                               url.Values
 	OriginalRequest                     []byte
 	SourceFormat                        sdktranslator.Format
+	AntigravityNativeSafetyEnums        bool
 	ResponseFormat                      sdktranslator.Format
 	Metadata                            map[string]any
+	WebsocketCallerScope                *string
 	RequestAfterAuthInterceptorRequired bool
 	ProviderPoolQuota                   []pluginapi.ProviderQuotaObservation
 	ProviderPoolAuthIDs                 []string
@@ -107,8 +109,10 @@ func (r Result) MarshalJSON() ([]byte, error) {
 			Query:                               r.Options.Query,
 			OriginalRequest:                     r.Options.OriginalRequest,
 			SourceFormat:                        r.Options.SourceFormat,
+			AntigravityNativeSafetyEnums:        r.Options.AntigravityNativeSafetyEnums,
 			ResponseFormat:                      r.Options.ResponseFormat,
 			Metadata:                            r.Options.Metadata,
+			WebsocketCallerScope:                r.Options.WebsocketCallerScope,
 			RequestAfterAuthInterceptorRequired: r.Options.RequestAfterAuthInterceptorRequired,
 			ProviderPoolQuota:                   r.Options.ProviderPoolQuota,
 			ProviderPoolAuthIDs:                 r.Options.ProviderPoolAuthIDs,

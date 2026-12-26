@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -377,5 +379,75 @@ func TestIdentityRequiredPolicyFullAPIAndUnauditedPathBoundary(t *testing.T) {
 	setHostSnapshotForTest(h, true)
 	if _, err := a.Authenticate(context.Background(), httptest.NewRequest(http.MethodGet, "/v1/responses", nil)); err == nil {
 		t.Fatal("missing required identity plugin allowed")
+	}
+}
+
+func TestRequiredPolicyStaysUnavailableWhenReloadDirectoryFails(t *testing.T) {
+	cfg := &config.Config{}
+	if err := yaml.Unmarshal([]byte("plugins:\n  enabled: true\n  configs:\n    tenant:\n      enabled: true\n      required: true\n"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cfg.Plugins.Dir = dir
+	ctx := context.Background()
+	h := New()
+	t.Cleanup(func() {
+		h.ApplyConfig(ctx, &config.Config{})
+		h.ShutdownAll()
+	})
+	h.ApplyConfig(ctx, cfg)
+	h.RegisterPluginForTest("tenant", requiredPolicyRecord("tenant", passingPolicy()).plugin)
+	if required, unavailable := h.requiredPolicyState(); !required || unavailable {
+		t.Fatalf("healthy required policy state = (%v, %v), want (true, false)", required, unavailable)
+	}
+
+	notDir := filepath.Join(dir, "unreadable-root")
+	if err := os.WriteFile(notDir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Plugins.Dir = notDir
+	h.ApplyConfig(ctx, cfg)
+	if required, unavailable := h.requiredPolicyState(); !required || !unavailable {
+		t.Fatalf("failed reload state = (%v, %v), want (true, true)", required, unavailable)
+	}
+	if resp := h.InterceptRequestBeforeAuth(ctx, pluginapi.RequestInterceptRequest{}); !resp.Terminate || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("failed reload response = %#v, want fail-closed 503", resp)
+	}
+}
+
+func TestRequiredPolicyPatcherErrorsFailClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		patcher func(context.Context, []byte) (pluginapi.RequestBodyPatchResponse, error)
+	}{
+		{
+			name: "error",
+			patcher: func(context.Context, []byte) (pluginapi.RequestBodyPatchResponse, error) {
+				return pluginapi.RequestBodyPatchResponse{}, errors.New("patcher failed")
+			},
+		},
+		{
+			name: "invalid edits",
+			patcher: func(context.Context, []byte) (pluginapi.RequestBodyPatchResponse, error) {
+				return pluginapi.RequestBodyPatchResponse{Edits: []pluginapi.RequestBodyEdit{{Start: 5, End: 2}}}, nil
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := requiredPolicyRecord("tenant", passingPolicy())
+			policy.plugin.SchemaVersion = pluginabi.SchemaVersionRequestInterceptorBodyPatch
+			patcher := funcRequestBodyPatcher(tc.patcher)
+			policy.plugin.Capabilities.RequestBodyPatcherBefore = patcher
+			policy.plugin.Capabilities.RequestBodyPatcherAfter = patcher
+			h := newHostWithRecords(policy)
+			requirePolicyConfig(h, "tenant")
+			req := pluginapi.RequestInterceptRequest{Body: []byte(`{"value":"original"}`)}
+			if resp := h.InterceptRequestAfterAuthExcept(context.Background(), req, "tenant"); !resp.Terminate || resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("intercept response = %#v, want fail-closed 503", resp)
+			}
+			if resp, enforced := h.InterceptRequiredRequestAfterAuth(context.Background(), req); !enforced || !resp.Terminate || resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("required-only response = %#v enforced=%v, want fail-closed 503", resp, enforced)
+			}
+		})
 	}
 }

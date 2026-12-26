@@ -2,13 +2,16 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	proxyconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"gopkg.in/yaml.v3"
 )
 
 type recordingInterceptorHost struct {
@@ -342,4 +345,400 @@ func TestDelegatedInterceptorHostNilPluginHostIsSafe(t *testing.T) {
 	wrapped.RouteModel(context.Background(), pluginapi.ModelRouteRequest{})
 	wrapped.CompleteRequest(context.Background(), pluginapi.RequestCompletion{})
 	wrapped.ObserveWebSocketResponseEvent(context.Background(), pluginapi.WebSocketResponseEvent{})
+}
+
+type omitResponseAndStreamPolicyHost struct {
+	recordingInterceptorHost
+	hasResponseInterceptors         bool
+	responseIncludesRequestBody     bool
+	hasStreamInterceptors           bool
+	streamHeaderInitIncludesReqBody bool
+	streamPayloadIncludesReqBody    bool
+}
+
+func (h *omitResponseAndStreamPolicyHost) HasResponseInterceptors() bool {
+	return h.hasResponseInterceptors
+}
+
+func (h *omitResponseAndStreamPolicyHost) ResponseInterceptorIncludesRequestBody() bool {
+	return h.responseIncludesRequestBody
+}
+
+func (h *omitResponseAndStreamPolicyHost) HasStreamInterceptors() bool {
+	return h.hasStreamInterceptors
+}
+
+func (h *omitResponseAndStreamPolicyHost) StreamChunkHeaderInitIncludesRequestBody() bool {
+	return h.streamHeaderInitIncludesReqBody
+}
+
+func (h *omitResponseAndStreamPolicyHost) StreamChunkPayloadIncludesRequestBody() bool {
+	return h.streamPayloadIncludesReqBody
+}
+
+type skipAwarePolicyHost struct {
+	omitResponseAndStreamPolicyHost
+	isolatesRequestBodies bool
+	skipTarget            string
+}
+
+func (h *skipAwarePolicyHost) InterceptResponseExcept(ctx context.Context, req pluginapi.ResponseInterceptRequest, _ string) pluginapi.ResponseInterceptResponse {
+	return h.InterceptResponse(ctx, req)
+}
+
+func (h *skipAwarePolicyHost) InterceptStreamChunkExcept(ctx context.Context, req pluginapi.StreamChunkInterceptRequest, _ string) pluginapi.StreamChunkInterceptResponse {
+	return h.InterceptStreamChunk(ctx, req)
+}
+
+type policyOnlyNoSkipDispatchHost struct {
+	recordingInterceptorHost
+	skipTarget string
+}
+
+func (h *policyOnlyNoSkipDispatchHost) HasResponseInterceptorsExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *policyOnlyNoSkipDispatchHost) ResponseInterceptorIncludesRequestBodyExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *policyOnlyNoSkipDispatchHost) HasStreamInterceptorsExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *policyOnlyNoSkipDispatchHost) StreamChunkHeaderInitIncludesRequestBodyExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *policyOnlyNoSkipDispatchHost) StreamChunkPayloadIncludesRequestBodyExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+type exceptOnlyOmitPolicyHost struct {
+	recordingInterceptorHost
+}
+
+func (h *exceptOnlyOmitPolicyHost) HasResponseInterceptorsExcept(string) bool {
+	return false
+}
+
+func (h *exceptOnlyOmitPolicyHost) ResponseInterceptorIncludesRequestBodyExcept(string) bool {
+	return false
+}
+
+func (h *exceptOnlyOmitPolicyHost) HasStreamInterceptorsExcept(string) bool {
+	return false
+}
+
+func (h *exceptOnlyOmitPolicyHost) StreamChunkHeaderInitIncludesRequestBodyExcept(string) bool {
+	return false
+}
+
+func (h *exceptOnlyOmitPolicyHost) StreamChunkPayloadIncludesRequestBodyExcept(string) bool {
+	return false
+}
+
+func (h *skipAwarePolicyHost) IsolatesInterceptorRequestBodies() bool {
+	return h.isolatesRequestBodies
+}
+
+func (h *skipAwarePolicyHost) HasResponseInterceptorsExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *skipAwarePolicyHost) ResponseInterceptorIncludesRequestBodyExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *skipAwarePolicyHost) HasStreamInterceptorsExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *skipAwarePolicyHost) StreamChunkHeaderInitIncludesRequestBodyExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func (h *skipAwarePolicyHost) StreamChunkPayloadIncludesRequestBodyExcept(skipPluginID string) bool {
+	return skipPluginID != h.skipTarget
+}
+
+func TestDelegatedInterceptorHostForwardsResponseAndStreamHeaderInitPolicies(t *testing.T) {
+	plain := &delegatedInterceptorHost{primary: &recordingInterceptorHost{}, pluginHost: pluginhost.New()}
+	if plain.IsolatesInterceptorRequestBodies() {
+		t.Fatal("IsolatesInterceptorRequestBodies() = true for unknown custom host, want false")
+	}
+	if !plain.HasResponseInterceptors() || !plain.HasResponseInterceptorsExcept("p") {
+		t.Fatal("HasResponseInterceptors*() = false for custom host without detector, want true")
+	}
+	if !plain.ResponseInterceptorIncludesRequestBody() || !plain.ResponseInterceptorIncludesRequestBodyExcept("p") {
+		t.Fatal("ResponseInterceptorIncludesRequestBody*() = false for custom host without policy, want true")
+	}
+	if !plain.HasStreamInterceptors() || !plain.HasStreamInterceptorsExcept("p") {
+		t.Fatal("HasStreamInterceptors*() = false for custom host without detector, want true")
+	}
+	if !plain.StreamChunkHeaderInitIncludesRequestBody() || !plain.StreamChunkHeaderInitIncludesRequestBodyExcept("p") {
+		t.Fatal("StreamChunkHeaderInitIncludesRequestBody*() = false for custom host without policy, want true")
+	}
+	if !plain.StreamChunkPayloadIncludesRequestBody() || !plain.StreamChunkPayloadIncludesRequestBodyExcept("p") {
+		t.Fatal("StreamChunkPayloadIncludesRequestBody*() = false for custom host without policy, want true")
+	}
+
+	nilPrimary := &delegatedInterceptorHost{primary: nil, pluginHost: pluginhost.New()}
+	if nilPrimary.IsolatesInterceptorRequestBodies() ||
+		nilPrimary.HasResponseInterceptors() || nilPrimary.HasResponseInterceptorsExcept("p") ||
+		nilPrimary.ResponseInterceptorIncludesRequestBody() || nilPrimary.ResponseInterceptorIncludesRequestBodyExcept("p") ||
+		nilPrimary.HasStreamInterceptors() || nilPrimary.HasStreamInterceptorsExcept("p") ||
+		nilPrimary.StreamChunkHeaderInitIncludesRequestBody() || nilPrimary.StreamChunkHeaderInitIncludesRequestBodyExcept("p") ||
+		nilPrimary.StreamChunkPayloadIncludesRequestBody() || nilPrimary.StreamChunkPayloadIncludesRequestBodyExcept("p") {
+		t.Fatal("nil primary delegated host returned true for response/stream policy methods, want false")
+	}
+
+	disabled := &delegatedInterceptorHost{
+		primary: &omitResponseAndStreamPolicyHost{
+			hasResponseInterceptors:         false,
+			responseIncludesRequestBody:     false,
+			hasStreamInterceptors:           false,
+			streamHeaderInitIncludesReqBody: false,
+			streamPayloadIncludesReqBody:    false,
+		},
+		pluginHost: pluginhost.New(),
+	}
+	if disabled.HasResponseInterceptors() || disabled.HasResponseInterceptorsExcept("other") {
+		t.Fatal("HasResponseInterceptors*() = true when primary base method returns false")
+	}
+	if disabled.ResponseInterceptorIncludesRequestBody() || disabled.ResponseInterceptorIncludesRequestBodyExcept("other") {
+		t.Fatal("ResponseInterceptorIncludesRequestBody*() = true when primary base method returns false")
+	}
+	if disabled.HasStreamInterceptors() || disabled.HasStreamInterceptorsExcept("other") {
+		t.Fatal("HasStreamInterceptors*() = true when primary base method returns false")
+	}
+	if disabled.StreamChunkHeaderInitIncludesRequestBody() || disabled.StreamChunkHeaderInitIncludesRequestBodyExcept("other") {
+		t.Fatal("StreamChunkHeaderInitIncludesRequestBody*() = true when primary base method returns false")
+	}
+	if disabled.StreamChunkPayloadIncludesRequestBody() || disabled.StreamChunkPayloadIncludesRequestBodyExcept("other") {
+		t.Fatal("StreamChunkPayloadIncludesRequestBody*() = true when primary base method returns false")
+	}
+
+	skipAware := &delegatedInterceptorHost{
+		primary: &skipAwarePolicyHost{
+			isolatesRequestBodies: true,
+			skipTarget:            "caller-plugin",
+		},
+		pluginHost: pluginhost.New(),
+	}
+	if !skipAware.IsolatesInterceptorRequestBodies() {
+		t.Fatal("IsolatesInterceptorRequestBodies() = false when primary returns true")
+	}
+	if skipAware.HasResponseInterceptorsExcept("caller-plugin") || !skipAware.HasResponseInterceptorsExcept("other") {
+		t.Fatal("HasResponseInterceptorsExcept did not forward skipPluginID")
+	}
+	if skipAware.ResponseInterceptorIncludesRequestBodyExcept("caller-plugin") || !skipAware.ResponseInterceptorIncludesRequestBodyExcept("other") {
+		t.Fatal("ResponseInterceptorIncludesRequestBodyExcept did not forward skipPluginID")
+	}
+	if skipAware.HasStreamInterceptorsExcept("caller-plugin") || !skipAware.HasStreamInterceptorsExcept("other") {
+		t.Fatal("HasStreamInterceptorsExcept did not forward skipPluginID")
+	}
+	if skipAware.StreamChunkHeaderInitIncludesRequestBodyExcept("caller-plugin") || !skipAware.StreamChunkHeaderInitIncludesRequestBodyExcept("other") {
+		t.Fatal("StreamChunkHeaderInitIncludesRequestBodyExcept did not forward skipPluginID")
+	}
+	if skipAware.StreamChunkPayloadIncludesRequestBodyExcept("caller-plugin") || !skipAware.StreamChunkPayloadIncludesRequestBodyExcept("other") {
+		t.Fatal("StreamChunkPayloadIncludesRequestBodyExcept did not forward skipPluginID")
+	}
+
+	// When primary exposes *Except policies without the matching *Except dispatch method,
+	// delegatedInterceptorHost must evaluate policies without excluding skipPluginID.
+	noSkipDispatch := &delegatedInterceptorHost{
+		primary:    &policyOnlyNoSkipDispatchHost{skipTarget: "caller-plugin"},
+		pluginHost: pluginhost.New(),
+	}
+	if !noSkipDispatch.HasResponseInterceptorsExcept("caller-plugin") {
+		t.Fatal("HasResponseInterceptorsExcept excluded caller-plugin without InterceptResponseExcept")
+	}
+	if !noSkipDispatch.ResponseInterceptorIncludesRequestBodyExcept("caller-plugin") {
+		t.Fatal("ResponseInterceptorIncludesRequestBodyExcept excluded caller-plugin without InterceptResponseExcept")
+	}
+	if !noSkipDispatch.HasStreamInterceptorsExcept("caller-plugin") {
+		t.Fatal("HasStreamInterceptorsExcept excluded caller-plugin without InterceptStreamChunkExcept")
+	}
+	if !noSkipDispatch.StreamChunkHeaderInitIncludesRequestBodyExcept("caller-plugin") {
+		t.Fatal("StreamChunkHeaderInitIncludesRequestBodyExcept excluded caller-plugin without InterceptStreamChunkExcept")
+	}
+	if !noSkipDispatch.StreamChunkPayloadIncludesRequestBodyExcept("caller-plugin") {
+		t.Fatal("StreamChunkPayloadIncludesRequestBodyExcept excluded caller-plugin without InterceptStreamChunkExcept")
+	}
+
+	// When primary exposes only *Except policy/detector methods returning false for "",
+	// non-skip calls on delegatedInterceptorHost must honor those policies instead of
+	// defaulting to true.
+	exceptOnly := &delegatedInterceptorHost{
+		primary:    &exceptOnlyOmitPolicyHost{},
+		pluginHost: pluginhost.New(),
+	}
+	if exceptOnly.HasResponseInterceptors() {
+		t.Fatal("HasResponseInterceptors() = true for Except-only primary returning false")
+	}
+	if exceptOnly.ResponseInterceptorIncludesRequestBody() {
+		t.Fatal("ResponseInterceptorIncludesRequestBody() = true for Except-only primary returning false")
+	}
+	if exceptOnly.HasStreamInterceptors() {
+		t.Fatal("HasStreamInterceptors() = true for Except-only primary returning false")
+	}
+	if exceptOnly.StreamChunkHeaderInitIncludesRequestBody() {
+		t.Fatal("StreamChunkHeaderInitIncludesRequestBody() = true for Except-only primary returning false")
+	}
+	if exceptOnly.StreamChunkPayloadIncludesRequestBody() {
+		t.Fatal("StreamChunkPayloadIncludesRequestBody() = true for Except-only primary returning false")
+	}
+}
+
+type requiredDelegatedPolicyPlugin struct {
+	beforeCalls int
+	afterCalls  int
+	denyAfter   bool
+}
+
+func (*requiredDelegatedPolicyPlugin) Identifier() string { return "required-delegated-auth" }
+func (*requiredDelegatedPolicyPlugin) Authenticate(context.Context, pluginapi.FrontendAuthRequest) (pluginapi.FrontendAuthResponse, error) {
+	return pluginapi.FrontendAuthResponse{Authenticated: true, Principal: "delegated-tenant"}, nil
+}
+func (p *requiredDelegatedPolicyPlugin) InterceptRequestBeforeAuth(context.Context, pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+	p.beforeCalls++
+	return pluginapi.RequestInterceptResponse{}, nil
+}
+func (p *requiredDelegatedPolicyPlugin) InterceptRequestAfterAuth(context.Context, pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+	p.afterCalls++
+	if p.denyAfter {
+		return pluginapi.RequestInterceptResponse{Terminate: true, StatusCode: http.StatusForbidden}, nil
+	}
+	return pluginapi.RequestInterceptResponse{}, nil
+}
+
+func TestDelegatedInterceptorHostEnforcesRequiredPluginPolicyWithSkipAndDenial(t *testing.T) {
+	cfg := &proxyconfig.Config{}
+	if err := yaml.Unmarshal([]byte("plugins:\n  enabled: true\n  configs:\n    tenant-policy:\n      enabled: true\n      required: true\n"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Plugins.Dir = t.TempDir()
+	ctx := context.Background()
+	host := pluginhost.New()
+	t.Cleanup(func() {
+		host.ApplyConfig(ctx, &proxyconfig.Config{})
+		host.ShutdownAll()
+	})
+	host.ApplyConfig(ctx, cfg)
+	policy := &requiredDelegatedPolicyPlugin{}
+	host.RegisterPluginForTest("tenant-policy", pluginapi.Plugin{
+		SchemaVersion: pluginabi.SchemaVersionRequiredPolicy,
+		Capabilities: pluginapi.Capabilities{
+			FrontendAuthProvider:          policy,
+			FrontendAuthProviderExclusive: true,
+			RequestInterceptor:            policy,
+			RequestInterceptorRequired:    true,
+		},
+	})
+	primary := &recordingInterceptorHost{}
+	wrapped := &delegatedInterceptorHost{primary: primary, pluginHost: host}
+	if !wrapped.HasRequestInterceptors() || !wrapped.HasRequiredRequestPolicy() {
+		t.Fatal("delegated host did not report required policy")
+	}
+	if resp := wrapped.InterceptRequestBeforeAuthExcept(ctx, pluginapi.RequestInterceptRequest{}, "tenant-policy"); resp.Terminate {
+		t.Fatalf("healthy required policy terminated before-auth request: %#v", resp)
+	}
+	if policy.beforeCalls != 1 || primary.beforeAuthCalls != 1 {
+		t.Fatalf("calls before=%d primary=%d, want both once", policy.beforeCalls, primary.beforeAuthCalls)
+	}
+	policy.denyAfter = true
+	if resp := wrapped.InterceptRequestAfterAuthExcept(ctx, pluginapi.RequestInterceptRequest{}, "tenant-policy"); !resp.Terminate || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("denied required policy response = %#v, want 403 termination", resp)
+	}
+	if policy.afterCalls != 1 {
+		t.Fatalf("required policy after-auth calls = %d, want 1 despite skip", policy.afterCalls)
+	}
+}
+
+type capturingRequiredInterceptor struct {
+	capture func(pluginapi.RequestInterceptRequest)
+}
+
+func (c *capturingRequiredInterceptor) InterceptRequestBeforeAuth(context.Context, pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+	return pluginapi.RequestInterceptResponse{}, nil
+}
+
+func (c *capturingRequiredInterceptor) InterceptRequestAfterAuth(_ context.Context, req pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
+	c.capture(req)
+	return pluginapi.RequestInterceptResponse{}, nil
+}
+
+type mutatingPrimaryRequiredHost struct {
+	recordingInterceptorHost
+	required bool
+	seen     *pluginapi.RequestInterceptRequest
+}
+
+func (h *mutatingPrimaryRequiredHost) HasRequiredRequestPolicy() bool { return h.required }
+
+func (h *mutatingPrimaryRequiredHost) InterceptRequestAfterAuth(_ context.Context, req pluginapi.RequestInterceptRequest) pluginapi.RequestInterceptResponse {
+	if len(req.ProviderPoolAuthIDs) > 0 {
+		req.ProviderPoolAuthIDs[0] = "mutated-auth"
+	}
+	if len(req.ProviderPoolQuota) > 0 && req.ProviderPoolQuota[0].Signals != nil {
+		req.ProviderPoolQuota[0].Signals["quota"] = "mutated"
+	}
+	if req.Metadata != nil {
+		req.Metadata["mutated"] = true
+	}
+	if h.seen != nil {
+		*h.seen = req
+	}
+	return pluginapi.RequestInterceptResponse{}
+}
+
+func TestDelegatedInterceptorHostPreservesTrustedInputsAndPrimaryRequired(t *testing.T) {
+	seen := pluginapi.RequestInterceptRequest{
+		ProviderPoolAuthIDs: []string{"original-auth"},
+		ProviderPoolQuota:   []pluginapi.ProviderQuotaObservation{{AuthID: "original-auth", Signals: map[string]string{"quota": "original"}}},
+		Metadata:            map[string]any{"key": "original"},
+		Headers:             http.Header{"X-Test": {"original"}},
+		Body:                []byte("original"),
+	}
+	policyCapture := seen
+	policy := &requiredDelegatedPolicyPlugin{}
+	host := pluginhost.New()
+	t.Cleanup(func() {
+		host.ApplyConfig(context.Background(), &proxyconfig.Config{})
+		host.ShutdownAll()
+	})
+	cfg := &proxyconfig.Config{}
+	if err := yaml.Unmarshal([]byte("plugins:\n  enabled: true\n  configs:\n    tenant-policy:\n      enabled: true\n      required: true\n"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Plugins.Dir = t.TempDir()
+	host.ApplyConfig(context.Background(), cfg)
+	host.RegisterPluginForTest("tenant-policy", pluginapi.Plugin{
+		SchemaVersion: pluginabi.SchemaVersionRequiredPolicy,
+		Capabilities: pluginapi.Capabilities{
+			FrontendAuthProvider:          policy,
+			FrontendAuthProviderExclusive: true,
+			RequestInterceptor:            &capturingRequiredInterceptor{capture: func(req pluginapi.RequestInterceptRequest) { policyCapture = req }},
+			RequestInterceptorRequired:    true,
+		},
+	})
+	primary := &mutatingPrimaryRequiredHost{required: true}
+	wrapped := &delegatedInterceptorHost{primary: primary, pluginHost: host}
+	if !wrapped.HasRequiredRequestPolicy() || !wrapped.HasRequestInterceptors() {
+		t.Fatal("delegated host did not report primary-required policy")
+	}
+	wrapped.InterceptRequestAfterAuthExcept(context.Background(), seen, "tenant-policy")
+	if len(policyCapture.ProviderPoolAuthIDs) != 1 || policyCapture.ProviderPoolAuthIDs[0] != "original-auth" {
+		t.Fatalf("policy received mutated auth ids: %v", policyCapture.ProviderPoolAuthIDs)
+	}
+	if policyCapture.ProviderPoolQuota[0].Signals["quota"] != "original" || policyCapture.Metadata["mutated"] == true ||
+		string(policyCapture.Body) != "original" || policyCapture.Headers.Get("X-Test") != "original" {
+		t.Fatalf("policy received mutated request: %#v", policyCapture)
+	}
+	plain := &delegatedInterceptorHost{primary: &mutatingPrimaryRequiredHost{required: true}, pluginHost: pluginhost.New()}
+	if !plain.HasRequiredRequestPolicy() || !plain.HasRequestInterceptors() {
+		t.Fatal("delegated host discarded primary-declared required policy")
+	}
 }

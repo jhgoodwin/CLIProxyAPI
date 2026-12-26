@@ -1,6 +1,7 @@
 package helps
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"github.com/MoeForge/moego/json"
@@ -183,4 +184,156 @@ func validateHostedFilePayload(ctx context.Context, body []byte) error {
 		}
 	}
 	return nil
+}
+
+// ValidateFilePayloadDoc validates a finalized document without serializing it
+// for ordinary requests. File requests and file-rule mutations retain the full
+// body privacy scan.
+func ValidateFilePayloadDoc(ctx context.Context, doc *ojson.Doc, originals ...[]byte) error {
+	if doc == nil {
+		return nil
+	}
+	if FileRequestFromContext(ctx) != nil {
+		return ValidateFilePayload(ctx, doc.Bytes())
+	}
+	for _, original := range originals {
+		if bytes.Contains(original, []byte(`"file_id"`)) || bytes.Contains(original, []byte(`"source"`)) ||
+			bytes.Contains(original, []byte("__cpa_hosted_files")) || bytes.Contains(original, []byte("cpa-files.invalid")) {
+			return ValidateFilePayload(ctx, doc.Bytes())
+		}
+	}
+	if doc.Len() <= 1<<20 ||
+		PayloadOverridesPathOrDescendant(ctx, "input") ||
+		PayloadOverridesPathOrDescendant(ctx, "messages") ||
+		PayloadOverridesPathOrDescendant(ctx, "contents") ||
+		PayloadOverridesPathOrDescendant(ctx, "content") {
+		return ValidateFilePayload(ctx, doc.Bytes())
+	}
+	if docContainsLocalFileReference(doc) {
+		return fmt.Errorf("final payload contains unresolved proxy file reference")
+	}
+	return nil
+}
+
+// RejectCodexWebsocketFileReferencesBytes rejects any hosted file reference on
+// websocket transport, including escaped JSON keys, without full serialization.
+func RejectCodexWebsocketFileReferencesBytes(body []byte) error {
+	if !json.Valid(body) {
+		return nil
+	}
+	if rejectCodexWebsocketFileReferencesBody(body) {
+		return fmt.Errorf("hosted screenshot files require HTTP Responses")
+	}
+	return nil
+}
+
+func bodyContainsLocalFileReference(body []byte) bool {
+	if bytes.Contains(body, []byte(PrototypeFilePrefix)) {
+		return true
+	}
+	return anthropicLocalFileIDSearch.FindIndex(body) != nil
+}
+
+func collectHostedImageIDs(value ojson.Result, ids *[]string) error {
+	if value.IsArray() {
+		for _, child := range value.Array() {
+			if err := collectHostedImageIDs(child, ids); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !value.IsObject() {
+		return nil
+	}
+	switch value.Get("type").String() {
+	case "input_image":
+		if err := collectHostedFileIDFromObject(value, ids); err != nil {
+			return err
+		}
+	case "file":
+		if value.Get("file_id").Exists() {
+			if err := collectHostedFileIDFromObject(value, ids); err != nil {
+				return err
+			}
+		}
+	case "image":
+		if value.Get("source.type").String() == "file" {
+			if err := collectHostedFileIDFromObject(value.Get("source"), ids); err != nil {
+				return err
+			}
+		}
+	}
+	var walkErr error
+	value.ForEach(func(_, child ojson.Result) bool {
+		if !child.IsObject() && !child.IsArray() {
+			return true
+		}
+		walkErr = collectHostedImageIDs(child, ids)
+		return walkErr == nil
+	})
+	return walkErr
+}
+
+func collectHostedFileIDFromObject(value ojson.Result, ids *[]string) error {
+	id := value.Get("file_id")
+	if !id.Exists() {
+		return nil
+	}
+	if id.Type != ojson.String || strings.TrimSpace(id.String()) == "" {
+		return fmt.Errorf("input_image.file_id must be a nonempty string")
+	}
+	if value.Get("image_url").Exists() {
+		return fmt.Errorf("input_image cannot combine file_id and image_url")
+	}
+	*ids = append(*ids, id.String())
+	return nil
+}
+
+type localFileReferenceScanner struct {
+	tail   []byte
+	window []byte
+	found  bool
+}
+
+func (s *localFileReferenceScanner) Write(chunk []byte) (int, error) {
+	if s.found || len(chunk) == 0 {
+		return len(chunk), nil
+	}
+	if bytes.Contains(chunk, []byte(PrototypeFilePrefix)) {
+		s.found = true
+		return len(chunk), nil
+	}
+	const keep = 192
+	s.window = append(s.window[:0], s.tail...)
+	head := chunk
+	if len(head) > keep {
+		head = head[:keep]
+	}
+	s.window = append(s.window, head...)
+	if anthropicLocalFileIDSearch.FindIndex(s.window) != nil || anthropicLocalFileIDSearch.FindIndex(chunk) != nil {
+		s.found = true
+		return len(chunk), nil
+	}
+	if len(chunk) >= keep {
+		s.tail = append(s.tail[:0], chunk[len(chunk)-keep:]...)
+	} else {
+		next := make([]byte, 0, keep)
+		next = append(next, s.tail...)
+		next = append(next, chunk...)
+		if len(next) > keep {
+			next = next[len(next)-keep:]
+		}
+		s.tail = next
+	}
+	return len(chunk), nil
+}
+
+func docContainsLocalFileReference(doc *ojson.Doc) bool {
+	if doc == nil {
+		return false
+	}
+	scanner := &localFileReferenceScanner{}
+	_, _ = doc.WriteTo(scanner)
+	return scanner.found
 }

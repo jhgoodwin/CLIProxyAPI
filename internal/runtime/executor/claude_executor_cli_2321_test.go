@@ -8,14 +8,14 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
-// claudeCode2321MainBetas is the Anthropic-Beta value native Claude Code 2.1.321
+// claudeCode2321MainBetas is the Anthropic-Beta value native Claude Code 2.1.351
 // sent for an interactive cli main-thread turn on Fable 5.2, Fable 5.1, Opus 5.5
 // and Sonnet 5.5 (captured against api.anthropic.com on 2026-11-09 with OAuth,
 // in an auto-mode session, hence afk-mode).
 const claudeCode2321MainBetas = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14," +
 	"context-management-2025-06-27,prompt-caching-scope-2026-01-05,per-turn-control-2026-07-01," +
 	"mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01," +
-	"thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,mid-conversation-system-clear-at-2026-08-21," +
+	"tool-provenance-2026-10-26,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,mid-conversation-system-clear-at-2026-08-21," +
 	"effort-2025-11-24,dangerous-tool-use-2026-09-03,thinking-binding-controls-2026-08-01," +
 	"thinking-display-updates-2026-08-18,afk-mode-2026-01-31,extended-cache-ttl-2025-04-11," +
 	"cache-diagnosis-2026-04-07,message-threads-2026-08-12"
@@ -81,9 +81,9 @@ func TestClaudeCodeCLIBetas_MatchesClaudeCode2321Captures(t *testing.T) {
 	}
 }
 
-// Pin both version signals used by the model gate: Fable 5.2 rejects the old
-// 2.1.280 cloak even when the request otherwise uses a compatible body.
-func TestClaudeExecutor_Fable52Uses2321Fingerprint(t *testing.T) {
+// Pin both version signals used by the model gate: Fable 5.2 rejects older
+// cloaks even when the request otherwise uses a compatible body.
+func TestClaudeExecutor_Fable52UsesDefaultFingerprint(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		name := "execute"
 		if stream {
@@ -92,9 +92,9 @@ func TestClaudeExecutor_Fable52Uses2321Fingerprint(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := &config.Config{ClaudeKey: []config.ClaudeKey{{APIKey: "key-preserved-thinking", FingerprintProfile: "claude-code-cli"}}}
 			body, headers := runClaudeExecutorCapture(t, cfg, "always", stream, "claude-fable-5-2", preservedThinkingReplayPayload("claude-fable-5-2"))
-			assertClaudeFingerprint(t, headers, "claude-cli/2.1.321 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
-			if billing := ojson.GetBytes(body, "system.0.text").String(); !strings.Contains(billing, "cc_version=2.1.321.") {
-				t.Fatalf("billing fingerprint = %q, want 2.1.321", billing)
+			assertClaudeFingerprint(t, headers, "claude-cli/2.1.354 (external, cli)", "0.128.0", "v26.12.1", "MacOS", "arm64")
+			if billing := ojson.GetBytes(body, "system.0.text").String(); !strings.Contains(billing, "cc_version=2.1.354.") {
+				t.Fatalf("billing fingerprint = %q, want 2.1.354", billing)
 			}
 			if display := ojson.GetBytes(body, "thinking.display").String(); display != "updates" {
 				t.Fatalf("thinking.display = %q, want updates", display)
@@ -133,10 +133,10 @@ func TestClaudeCodeCLIBetas_2321ConditionalCompatibility(t *testing.T) {
 	}
 }
 
-// The 2.1.321 capture of the prompt "say ok" carried cc_version=2.1.321.20d.
+// The 2.1.351 capture uses the 59cf53e54c78 fingerprint salt.
 func TestComputeFingerprintMatchesClaudeCode2321Capture(t *testing.T) {
-	if got := computeFingerprint("say ok", "2.1.321"); got != "20d" {
-		t.Fatalf("computeFingerprint() = %q, want 20d", got)
+	if got := computeFingerprint("say ok", "2.1.351"); got != "128" {
+		t.Fatalf("computeFingerprint() = %q, want 128", got)
 	}
 }
 

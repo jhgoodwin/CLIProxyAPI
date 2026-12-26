@@ -1,6 +1,11 @@
 package api
 
 import (
+	"bytes"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -8,8 +13,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/anthropicfiles"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/files"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -101,5 +109,194 @@ func canonicalAPIAuthMiddleware(manager *sdkaccess.Manager) gin.HandlerFunc {
 			return
 		}
 		c.Next()
+	}
+}
+
+type filesUploadKind uint8
+
+const (
+	filesUploadUnrecognized filesUploadKind = iota
+	filesUploadImage
+	filesUploadMP4
+)
+
+const (
+	filesClassifyMultipartOverhead int64 = 1 << 20
+	filesClassifyMaxParts                = 64
+)
+
+type replayReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+type replayErrorReader struct{ err error }
+
+func (r replayErrorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func (s *Server) filesUploadClassifyLimit(cfg *config.Config) int64 {
+	var limit int64
+	if cfg != nil && (cfg.Files.Enabled || cfg.CodexFilesPrototype.Enabled) {
+		maxUpload := anthropicfiles.MaxUploadBytes
+		if cfg.CodexFilesPrototype.Enabled {
+			maxUpload, _, _ = cfg.CodexFilesPrototype.Limits()
+		}
+		if candidate := maxUpload + 65536; candidate > limit {
+			limit = candidate
+		}
+	}
+	if cfg != nil && cfg.CodexVideo {
+		if candidate := codexvideo.DefaultMaxFileBytes + filesClassifyMultipartOverhead; candidate > limit {
+			limit = candidate
+		}
+	}
+	if limit == 0 {
+		limit = anthropicfiles.MaxUploadBytes + 65536
+	}
+	if maxBody := s.maxRequestBodyBytes(); maxBody > 0 && maxBody < limit {
+		limit = maxBody
+	}
+	return limit
+}
+
+func looksLikeImageData(data []byte) bool {
+	if len(data) >= 8 && bytes.Equal(data[:8], []byte("\x89PNG\r\n\x1a\n")) {
+		return true
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return true
+	}
+	if len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a") {
+		return true
+	}
+	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+}
+
+func looksLikeMP4Data(data []byte) bool {
+	return len(data) >= 8 && string(data[4:8]) == "ftyp"
+}
+
+func classifyFilesUploadBody(body []byte, contentType string) (filesUploadKind, filesUploadKind) {
+	mediaType, params, errMedia := mime.ParseMediaType(contentType)
+	if errMedia != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return filesUploadUnrecognized, filesUploadUnrecognized
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for partIndex := 0; partIndex < filesClassifyMaxParts; partIndex++ {
+		part, errPart := reader.NextPart()
+		if errors.Is(errPart, io.EOF) {
+			return filesUploadUnrecognized, filesUploadUnrecognized
+		}
+		if errPart != nil {
+			return filesUploadUnrecognized, filesUploadUnrecognized
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		data, errRead := io.ReadAll(io.LimitReader(part, int64(len(body))))
+		_ = part.Close()
+		if errRead != nil || len(data) == 0 {
+			return filesUploadUnrecognized, filesUploadUnrecognized
+		}
+		if _, errImage := anthropicfiles.ValidateImage(data); errImage == nil {
+			return filesUploadImage, filesUploadImage
+		}
+		if codexvideo.ValidateMP4(data) == nil {
+			return filesUploadMP4, filesUploadMP4
+		}
+		switch {
+		case looksLikeMP4Data(data):
+			return filesUploadUnrecognized, filesUploadMP4
+		case looksLikeImageData(data):
+			return filesUploadUnrecognized, filesUploadImage
+		default:
+			return filesUploadUnrecognized, filesUploadUnrecognized
+		}
+	}
+	return filesUploadUnrecognized, filesUploadUnrecognized
+}
+
+func (s *Server) filesUploadHandler(filesHandlers *files.Handler, videoHandler *openai.OpenAIResponsesAPIHandler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		cfg := s.getConfig()
+		filesEnabled := cfg != nil && (cfg.Files.Enabled || cfg.CodexFilesPrototype.Enabled)
+		videoEnabled := cfg != nil && cfg.CodexVideo
+		if !videoEnabled {
+			filesHandlers.Upload(c)
+			return
+		}
+		if !filesEnabled {
+			videoHandler.UploadVideo(c)
+			return
+		}
+		fallback := func(hint filesUploadKind) {
+			switch {
+			case hint == filesUploadImage && filesEnabled:
+				filesHandlers.Upload(c)
+			case hint == filesUploadMP4 && videoEnabled:
+				videoHandler.UploadVideo(c)
+			case videoEnabled && !filesEnabled:
+				videoHandler.UploadVideo(c)
+			default:
+				filesHandlers.Upload(c)
+			}
+		}
+		if c.Request == nil || c.Request.Body == nil || c.Request.Body == http.NoBody {
+			fallback(filesUploadUnrecognized)
+			return
+		}
+		limit := s.filesUploadClassifyLimit(cfg)
+		if c.Request.ContentLength > limit {
+			fallback(filesUploadUnrecognized)
+			return
+		}
+		originalBody := c.Request.Body
+		body, errRead := io.ReadAll(io.LimitReader(originalBody, limit+1))
+		if int64(len(body)) > limit {
+			c.Request.Body = &replayReadCloser{Reader: io.MultiReader(bytes.NewReader(body), originalBody), Closer: originalBody}
+			fallback(filesUploadUnrecognized)
+			return
+		}
+		if errRead != nil {
+			c.Request.Body = &replayReadCloser{Reader: io.MultiReader(bytes.NewReader(body), replayErrorReader{err: errRead}), Closer: originalBody}
+			fallback(filesUploadUnrecognized)
+			return
+		}
+		c.Request.Body = &replayReadCloser{Reader: bytes.NewReader(body), Closer: originalBody}
+		kind, hint := classifyFilesUploadBody(body, c.GetHeader("Content-Type"))
+		switch kind {
+		case filesUploadImage:
+			filesHandlers.Upload(c)
+		case filesUploadMP4:
+			if videoEnabled {
+				videoHandler.UploadVideo(c)
+				return
+			}
+			fallback(filesUploadMP4)
+		default:
+			fallback(hint)
+		}
+	}
+}
+
+func (s *Server) filesDeleteHandler(filesHandlers *files.Handler, videoHandler *openai.OpenAIResponsesAPIHandler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("file_id")
+		cfg := s.getConfig()
+		filesEnabled := cfg != nil && (cfg.Files.Enabled || cfg.CodexFilesPrototype.Enabled)
+		videoEnabled := cfg != nil && cfg.CodexVideo
+		switch {
+		case anthropicfiles.ValidIDFormat(id):
+			filesHandlers.Delete(c)
+		case codexvideo.IsValidFileID(id):
+			videoHandler.DeleteVideo(c)
+		case filesEnabled:
+			filesHandlers.Delete(c)
+		case videoEnabled:
+			videoHandler.DeleteVideo(c)
+		default:
+			filesHandlers.Delete(c)
+		}
 	}
 }

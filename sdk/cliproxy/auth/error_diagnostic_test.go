@@ -59,6 +59,20 @@ func TestPrivateErrorDiagnosticResultJSONExcludesRuntimeOptions(t *testing.T) {
 				t.Fatal("serialization invoked the observer")
 			},
 			ExecutionLifecycle: &privateDiagnosticLifecycle{PrivateRuntimeState: privateDiagnosticPoison},
+			CompactionHooks: &cliproxyexecutor.CompactionHooks{
+				Compact: func(context.Context, cliproxyexecutor.CompactionHookRequest) cliproxyexecutor.CompactionHookResponse {
+					t.Fatal("serialization invoked compact hook")
+					return cliproxyexecutor.CompactionHookResponse{}
+				},
+				Seal: func(context.Context, cliproxyexecutor.CompactionSealHookRequest) cliproxyexecutor.CompactionSealHookResponse {
+					t.Fatal("serialization invoked seal hook")
+					return cliproxyexecutor.CompactionSealHookResponse{}
+				},
+				Expand: func(context.Context, cliproxyexecutor.CompactionExpandHookRequest) cliproxyexecutor.CompactionExpandHookResponse {
+					t.Fatal("serialization invoked expand hook")
+					return cliproxyexecutor.CompactionExpandHookResponse{}
+				},
+			},
 		},
 	}.withError(markedDiagnosticStatusError{message: privateDiagnosticPoison, diagnostic: privateDiagnosticSafe, statusCode: 429})
 	for _, value := range []any{result, &result} {
@@ -79,7 +93,7 @@ func TestPrivateErrorDiagnosticResultJSONExcludesRuntimeOptions(t *testing.T) {
 		for i := 0; i < optionValue.NumField(); i++ {
 			name := optionValue.Type().Field(i).Name
 			switch name {
-			case "RequestBeforeAuthInterceptor", "RequestAfterAuthInterceptor", "WebSocketResponseObserver", "ExecutionLifecycle":
+			case "RequestBeforeAuthInterceptor", "RequestAfterAuthInterceptor", "WebSocketResponseObserver", "ExecutionLifecycle", "CompactionHooks":
 				if _, exists := options[name]; exists {
 					t.Fatalf("runtime-only option %s was serialized", name)
 				}

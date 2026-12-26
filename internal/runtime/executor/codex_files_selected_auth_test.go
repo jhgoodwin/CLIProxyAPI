@@ -269,3 +269,31 @@ func TestCodexFilesWebsocketGuardLeavesMalformedNonFileValidationToTransport(t *
 		}
 	}
 }
+
+func TestRejectCodexWebsocketFilesFastRejectsEscapedFileKey(t *testing.T) {
+	if err := rejectCodexWebsocketFilesFast(context.Background(), []byte(`{"input":[{"type":"input_image","file\u005fid":"remote-id"}]}`)); err == nil {
+		t.Fatal("escaped file_id bypassed websocket hosted file rejection")
+	}
+	if err := rejectCodexWebsocketFilesFast(context.Background(), []byte(`{"input":[{"type":"input_image","image_url":"data:image/png;base64,AQ=="}]}`)); err != nil {
+		t.Fatalf("ordinary websocket image rejected: %v", err)
+	}
+}
+
+func TestRejectCodexWebsocketFilesFastHandlesDeepImageAndIgnoresToolSchemaProperty(t *testing.T) {
+	deep := []byte(`{"wrapper":`)
+	for i := 0; i < 300; i++ {
+		deep = append(deep, []byte(`{"nested":`)...)
+	}
+	deep = append(deep, []byte(`{"type":"input_image","file_id":"remote-id"}`)...)
+	for i := 0; i < 300; i++ {
+		deep = append(deep, '}')
+	}
+	deep = append(deep, '}')
+	if err := rejectCodexWebsocketFilesFast(context.Background(), deep); err == nil {
+		t.Fatal("deep nested input_image file_id bypassed websocket rejection")
+	}
+	toolSchema := []byte(`{"tools":[{"type":"function","function":{"parameters":{"type":"object","properties":{"file_id":{"type":"string"}}}}}]}`)
+	if err := rejectCodexWebsocketFilesFast(context.Background(), toolSchema); err != nil {
+		t.Fatalf("unrelated tool schema file_id property rejected: %v", err)
+	}
+}

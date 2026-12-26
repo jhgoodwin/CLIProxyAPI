@@ -56,6 +56,7 @@ auths/*
 
 # Documentation
 docs/*
+!docs/codex-persistent.md
 !docs/management-api-v8.md
 !docs/tenant-policy.md
 !docs/upstream-required-frontend-auth.md

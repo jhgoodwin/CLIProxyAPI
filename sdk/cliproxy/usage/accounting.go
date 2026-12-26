@@ -1,17 +1,24 @@
 package usage
 
-import "strings"
+import (
+	"strings"
 
-// TokenAccountingSchemaVersion identifies the canonical token accounting contract.
-const TokenAccountingSchemaVersion = 2
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage/tokenaccounting"
+)
 
-// TokenAccountingQuality describes how confidently a token total can be classified.
-type TokenAccountingQuality string
+// Token accounting types are shared with sdk/pluginapi without importing the
+// usage manager (which depends on internal/logging).
+type TokenAccountingQuality = tokenaccounting.TokenAccountingQuality
+type TokenInputBreakdown = tokenaccounting.TokenInputBreakdown
+type TokenOutputBreakdown = tokenaccounting.TokenOutputBreakdown
+type TokenBreakdown = tokenaccounting.TokenBreakdown
+
+const TokenAccountingSchemaVersion = tokenaccounting.TokenAccountingSchemaVersion
 
 const (
-	TokenAccountingQualityComplete     TokenAccountingQuality = "complete"
-	TokenAccountingQualityInconsistent TokenAccountingQuality = "inconsistent"
-	TokenAccountingQualityUnclassified TokenAccountingQuality = "unclassified"
+	TokenAccountingQualityComplete     = tokenaccounting.TokenAccountingQualityComplete
+	TokenAccountingQualityInconsistent = tokenaccounting.TokenAccountingQualityInconsistent
+	TokenAccountingQualityUnclassified = tokenaccounting.TokenAccountingQualityUnclassified
 )
 
 type tokenAccountingSemantics uint8
@@ -22,70 +29,6 @@ const (
 	tokenAccountingSemanticsIndependent
 	tokenAccountingSemanticsSeparateReasoning
 )
-
-// TokenInputBreakdown contains mutually exclusive input token buckets.
-type TokenInputBreakdown struct {
-	TotalTokens      int64 `json:"total_tokens"`
-	UncachedTokens   int64 `json:"uncached_tokens"`
-	CacheReadTokens  int64 `json:"cache_read_tokens"`
-	CacheWriteTokens int64 `json:"cache_write_tokens"`
-}
-
-// TokenOutputBreakdown contains mutually exclusive output token buckets.
-type TokenOutputBreakdown struct {
-	TotalTokens        int64 `json:"total_tokens"`
-	NonReasoningTokens int64 `json:"non_reasoning_tokens"`
-	ReasoningTokens    int64 `json:"reasoning_tokens"`
-}
-
-// TokenBreakdown is the canonical, non-overlapping token accounting contract.
-type TokenBreakdown struct {
-	SchemaVersion      int                    `json:"schema_version"`
-	Quality            TokenAccountingQuality `json:"quality"`
-	TotalTokens        int64                  `json:"total_tokens"`
-	Input              TokenInputBreakdown    `json:"input"`
-	Output             TokenOutputBreakdown   `json:"output"`
-	UnclassifiedTokens int64                  `json:"unclassified_tokens"`
-}
-
-// Valid reports whether the breakdown satisfies the v2 accounting invariants.
-func (b TokenBreakdown) Valid() bool {
-	if b.SchemaVersion != TokenAccountingSchemaVersion || !validTokenAccountingQuality(b.Quality) {
-		return false
-	}
-	if b.TotalTokens < 0 || b.UnclassifiedTokens < 0 ||
-		b.Input.TotalTokens < 0 || b.Input.UncachedTokens < 0 ||
-		b.Input.CacheReadTokens < 0 || b.Input.CacheWriteTokens < 0 ||
-		b.Output.TotalTokens < 0 || b.Output.NonReasoningTokens < 0 ||
-		b.Output.ReasoningTokens < 0 {
-		return false
-	}
-	inputSum, okInput := nonNegativeSum(b.Input.UncachedTokens, b.Input.CacheReadTokens, b.Input.CacheWriteTokens)
-	if !okInput || b.Input.TotalTokens != inputSum {
-		return false
-	}
-	outputSum, okOutput := nonNegativeSum(b.Output.NonReasoningTokens, b.Output.ReasoningTokens)
-	if !okOutput || b.Output.TotalTokens != outputSum {
-		return false
-	}
-	totalSum, okTotal := nonNegativeSum(b.Input.TotalTokens, b.Output.TotalTokens, b.UnclassifiedTokens)
-	if !okTotal || b.TotalTokens != totalSum {
-		return false
-	}
-	if b.Quality == TokenAccountingQualityComplete && b.UnclassifiedTokens != 0 {
-		return false
-	}
-	return true
-}
-
-func validTokenAccountingQuality(quality TokenAccountingQuality) bool {
-	switch quality {
-	case TokenAccountingQualityComplete, TokenAccountingQualityInconsistent, TokenAccountingQualityUnclassified:
-		return true
-	default:
-		return false
-	}
-}
 
 // NewSubsetTokenBreakdown normalizes protocols where cache tokens are included
 // in input totals and reasoning tokens are included in output totals.
