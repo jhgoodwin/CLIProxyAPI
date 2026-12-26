@@ -209,6 +209,9 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if errFile := helps.ValidateFilePayloadDoc(ctx, doc, req.Payload, opts.OriginalRequest); errFile != nil {
 		return resp, errFile
 	}
+	if errFile := rejectCodexWebsocketFilesFast(ctx, body); errFile != nil {
+		return resp, errFile
+	}
 	upstreamModel := strings.TrimSpace(doc.Get("model").String())
 	if upstreamModel != "" && upstreamModel != baseModel {
 		reporter.SetUpstreamModel(upstreamModel)

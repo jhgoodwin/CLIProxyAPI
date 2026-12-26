@@ -34,6 +34,7 @@ import (
 type UsageReporter struct {
 	Upstream             *usage.UpstreamObserver
 	requestID            string
+	attemptID            string
 	traceID              string
 	selectionID          string
 	homeSelection        *usage.HomeSelection
@@ -784,6 +785,9 @@ func (r *UsageReporter) publishRecord(ctx context.Context, record usage.Record) 
 	record.ResponseHeaders = internallogging.GetResponseHeaders(ctx)
 	if r != nil {
 		ctx = usage.WithCapturedIdentity(ctx, r.apiKey, r.accessProvider, r.isNativeKey)
+		if r.attemptID != "" {
+			ctx = cliproxyexecutor.WithAttemptID(ctx, r.attemptID)
+		}
 	}
 	usage.PublishRecord(ctx, record)
 }
@@ -894,7 +898,11 @@ func (r *UsageReporter) failFromErrors(_ context.Context, errs ...error) usage.F
 			continue
 		}
 		if r != nil && r.homeSelection != nil {
-			return cliproxyauth.UsageFailureFromError(r.provider, err, rules)
+			fail := cliproxyauth.UsageFailureFromError(r.provider, err, rules)
+			if detail := redactedUsageFailureDiagnostic(err); detail != "" {
+				fail.Body = detail
+			}
+			return fail
 		}
 		body := strings.TrimSpace(err.Error())
 		type responseBodyProvider interface {

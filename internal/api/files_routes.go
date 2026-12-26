@@ -217,6 +217,56 @@ func classifyFilesUploadBody(body []byte, contentType string) (filesUploadKind, 
 	return filesUploadUnrecognized, filesUploadUnrecognized
 }
 
+func sniffFilesUploadKind(r *http.Request) (filesUploadKind, io.ReadCloser) {
+	if r == nil || r.Body == nil || r.Body == http.NoBody {
+		return filesUploadUnrecognized, nil
+	}
+	mediaType, params, errMedia := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if errMedia != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return filesUploadUnrecognized, nil
+	}
+	original := r.Body
+	var captured bytes.Buffer
+	reader := multipart.NewReader(io.TeeReader(original, &captured), params["boundary"])
+	replay := func() io.ReadCloser {
+		buf := captured.Bytes()
+		if len(buf) == 0 {
+			return original
+		}
+		return &replayReadCloser{Reader: io.MultiReader(bytes.NewReader(append([]byte(nil), buf...)), original), Closer: original}
+	}
+	for partIndex := 0; partIndex < filesClassifyMaxParts; partIndex++ {
+		part, errPart := reader.NextPart()
+		if errPart != nil {
+			return filesUploadUnrecognized, replay()
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		contentType := strings.ToLower(strings.TrimSpace(part.Header.Get("Content-Type")))
+		head := make([]byte, 32)
+		n, errRead := io.ReadFull(part, head)
+		if errRead != nil && !errors.Is(errRead, io.ErrUnexpectedEOF) && !errors.Is(errRead, io.EOF) {
+			return filesUploadUnrecognized, replay()
+		}
+		head = head[:n]
+		switch {
+		case looksLikeImageData(head):
+			return filesUploadImage, replay()
+		case looksLikeMP4Data(head):
+			return filesUploadMP4, replay()
+		case strings.HasPrefix(contentType, "video/"):
+			return filesUploadMP4, replay()
+		case strings.HasPrefix(contentType, "image/"):
+			return filesUploadImage, replay()
+		default:
+			return filesUploadUnrecognized, replay()
+		}
+	}
+	return filesUploadUnrecognized, replay()
+}
+
 func (s *Server) filesUploadHandler(filesHandlers *files.Handler, videoHandler *openai.OpenAIResponsesAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg := s.getConfig()
@@ -230,52 +280,17 @@ func (s *Server) filesUploadHandler(filesHandlers *files.Handler, videoHandler *
 			videoHandler.UploadVideo(c)
 			return
 		}
-		fallback := func(hint filesUploadKind) {
-			switch {
-			case hint == filesUploadImage && filesEnabled:
-				filesHandlers.Upload(c)
-			case hint == filesUploadMP4 && videoEnabled:
-				videoHandler.UploadVideo(c)
-			case videoEnabled && !filesEnabled:
-				videoHandler.UploadVideo(c)
-			default:
-				filesHandlers.Upload(c)
-			}
+		kind, replay := sniffFilesUploadKind(c.Request)
+		if replay != nil {
+			c.Request.Body = replay
 		}
-		if c.Request == nil || c.Request.Body == nil || c.Request.Body == http.NoBody {
-			fallback(filesUploadUnrecognized)
-			return
-		}
-		limit := s.filesUploadClassifyLimit(cfg)
-		if c.Request.ContentLength > limit {
-			fallback(filesUploadUnrecognized)
-			return
-		}
-		originalBody := c.Request.Body
-		body, errRead := io.ReadAll(io.LimitReader(originalBody, limit+1))
-		if int64(len(body)) > limit {
-			c.Request.Body = &replayReadCloser{Reader: io.MultiReader(bytes.NewReader(body), originalBody), Closer: originalBody}
-			fallback(filesUploadUnrecognized)
-			return
-		}
-		if errRead != nil {
-			c.Request.Body = &replayReadCloser{Reader: io.MultiReader(bytes.NewReader(body), replayErrorReader{err: errRead}), Closer: originalBody}
-			fallback(filesUploadUnrecognized)
-			return
-		}
-		c.Request.Body = &replayReadCloser{Reader: bytes.NewReader(body), Closer: originalBody}
-		kind, hint := classifyFilesUploadBody(body, c.GetHeader("Content-Type"))
 		switch kind {
 		case filesUploadImage:
 			filesHandlers.Upload(c)
 		case filesUploadMP4:
-			if videoEnabled {
-				videoHandler.UploadVideo(c)
-				return
-			}
-			fallback(filesUploadMP4)
+			videoHandler.UploadVideo(c)
 		default:
-			fallback(hint)
+			filesHandlers.Upload(c)
 		}
 	}
 }

@@ -962,6 +962,7 @@ type codexWebsocketPrepared struct {
 	// Immutable pre-payload JSON value for duplex inheritance; never rebuild from clientBody.
 	// An empty Go string means absent, not an explicitly empty JSON string.
 	unconfiguredInstructions string
+	attemptID                string
 }
 
 func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sessions ...*codexWebsocketSession) (*codexWebsocketPrepared, error) {
@@ -1121,6 +1122,9 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		return nil, errFinal
 	}
 	if errFile := helps.ValidateFilePayloadDoc(ctx, doc, req.Payload, opts.OriginalRequest); errFile != nil {
+		return nil, errFile
+	}
+	if errFile := rejectCodexWebsocketFilesFast(ctx, body); errFile != nil {
 		return nil, errFile
 	}
 	upstreamModel := strings.TrimSpace(doc.Get("model").String())

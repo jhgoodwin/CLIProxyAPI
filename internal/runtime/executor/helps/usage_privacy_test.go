@@ -1,10 +1,13 @@
 package helps
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
 type privateUsageDiagnostic struct {
@@ -31,5 +34,10 @@ func TestFilePrivacyUsageFailureKeepsStatusAndSuppressesBody(t *testing.T) {
 	failure := failFromErrors(ordinary)
 	if failure.StatusCode != http.StatusTooManyRequests || failure.Body != string(body) {
 		t.Fatal("ordinary usage failure changed")
+	}
+	homeReporter := &UsageReporter{provider: "codex", homeSelection: &usage.HomeSelection{Model: "model"}}
+	homeFailure := homeReporter.failFromErrors(context.Background(), original)
+	if homeFailure.StatusCode != http.StatusTooManyRequests || homeFailure.Body != original.LogDiagnostic() {
+		t.Fatal("home usage failure exposed private upstream body")
 	}
 }

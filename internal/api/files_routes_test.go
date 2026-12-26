@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -204,5 +205,57 @@ func TestSharedFilesNativeHeaderSurvivesCredentialAdaptation(t *testing.T) {
 	s.accessManager.SetProviders([]sdkaccess.Provider{nativeSharedFilesAccessFixture{}})
 	if w := sharedFilesRequest(s, "GET", "/v1/files", "", true); w.Code != 200 {
 		t.Fatalf("native-only provider rejected: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSniffFilesUploadKindPreservesReplayBody(t *testing.T) {
+	makeBody := func(contentType string, head []byte) (*bytes.Buffer, *http.Request) {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		part, err := writer.CreatePart(map[string][]string{
+			"Content-Disposition": {`form-data; name="file"; filename="upload"`},
+			"Content-Type":        {contentType},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = part.Write(append(head, bytes.Repeat([]byte("x"), 1024)...)); err != nil {
+			t.Fatal(err)
+		}
+		if err = writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/files", nil)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		return &body, req
+	}
+	for _, tc := range []struct {
+		name string
+		ct   string
+		head []byte
+		want filesUploadKind
+	}{
+		{"image", "image/png", []byte("\x89PNG\r\n\x1a\n"), filesUploadImage},
+		{"video", "video/mp4", []byte("\x00\x00\x00\x18ftypmp42"), filesUploadMP4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, req := makeBody(tc.ct, tc.head)
+			original := body.Bytes()
+			req.Body = io.NopCloser(bytes.NewReader(original))
+			kind, replay := sniffFilesUploadKind(req)
+			if kind != tc.want {
+				t.Fatalf("kind = %v, want %v", kind, tc.want)
+			}
+			if replay == nil {
+				t.Fatal("missing replay body")
+			}
+			got, err := io.ReadAll(replay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, original) {
+				t.Fatalf("replayed body differs: got %d bytes, want %d", len(got), len(original))
+			}
+		})
 	}
 }

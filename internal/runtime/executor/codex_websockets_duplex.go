@@ -13,6 +13,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -45,6 +46,9 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 	initialReporter *helps.UsageReporter, effortUpdate string, headers http.Header, unlock func(),
 ) *cliproxyexecutor.StreamResult {
 	streamCtx, cancel := context.WithCancel(ctx)
+	if initial != nil && initial.attemptID == "" {
+		initial.attemptID = cliproxyexecutor.AttemptIDFromContext(streamCtx)
+	}
 	// Duplex successors bypass dispatch, including automatic steering responses.
 	// Reader usage reporting uses ctx so post-cancel failure publishing still has
 	// request metadata; writer-side local HTTP calls derive from streamCtx so an
@@ -317,15 +321,16 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				return false
 			}
 		}
-		interceptTurnPayload := func(payload []byte, baseHeaders http.Header) ([]byte, http.Header, bool, bool) {
+		interceptTurnPayload := func(payload []byte, baseHeaders http.Header) ([]byte, http.Header, string, bool, bool) {
+			attemptID := uuid.NewString()
 			if opts.RequestAfterAuthInterceptorRequired && opts.RequestAfterAuthInterceptor == nil {
-				return payload, baseHeaders, false, rejectTerminated(cliproxyexecutor.RequestAfterAuthInterceptResponse{
+				return payload, baseHeaders, attemptID, false, rejectTerminated(cliproxyexecutor.RequestAfterAuthInterceptResponse{
 					Terminate: true, StatusCode: http.StatusServiceUnavailable,
 					ResponseBody: []byte(`{"error":{"message":"required request policy unavailable"}}`),
 				})
 			}
 			if opts.RequestBeforeAuthInterceptor == nil && opts.RequestAfterAuthInterceptor == nil {
-				return payload, baseHeaders, true, true
+				return payload, baseHeaders, attemptID, true, true
 			}
 			curHeaders := baseHeaders
 			if curHeaders != nil {
@@ -346,7 +351,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			interceptReq := cliproxyexecutor.RequestAfterAuthInterceptRequest{
 				Provider:            provider,
 				AuthID:              authID,
-				AttemptID:           cliproxyexecutor.AttemptIDFromContext(streamCtx),
+				AttemptID:           attemptID,
 				ProviderPoolQuota:   quotas,
 				ProviderPoolAuthIDs: append([]string(nil), opts.ProviderPoolAuthIDs...),
 				SourceFormat:        opts.SourceFormat,
@@ -366,7 +371,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				}
 				interceptReq.Headers = curHeaders
 				if resp.Terminate {
-					return payload, curHeaders, false, rejectTerminated(resp)
+					return payload, curHeaders, attemptID, false, rejectTerminated(resp)
 				}
 			}
 			if opts.RequestAfterAuthInterceptor != nil {
@@ -377,10 +382,10 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					payload = resp.Body
 				}
 				if resp.Terminate {
-					return payload, curHeaders, false, rejectTerminated(resp)
+					return payload, curHeaders, attemptID, false, rejectTerminated(resp)
 				}
 			}
-			return payload, curHeaders, true, true
+			return payload, curHeaders, attemptID, true, true
 		}
 		processCreatePayload := func(payload []byte) bool {
 			consumedPayload = payload
@@ -418,8 +423,9 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				return false
 			}
 			var turnHeaders http.Header
+			var turnAttemptID string
 			var allowed, keepOpen bool
-			payload, turnHeaders, allowed, keepOpen = interceptTurnPayload(payload, opts.Headers)
+			payload, turnHeaders, turnAttemptID, allowed, keepOpen = interceptTurnPayload(payload, opts.Headers)
 			if !allowed {
 				return keepOpen
 			}
@@ -647,6 +653,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				fail(fmt.Errorf("too many outstanding response.create requests"))
 				return false
 			}
+			prepared.attemptID = turnAttemptID
 			prepared.sessionReceipt = sess.sessionInstructions.Sent(conn, prepared.sessionInstructions)
 			pending = append(pending, prepared)
 			consumedPayload = nil // pending owns it now, including a possibly partial write
@@ -732,7 +739,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					}
 					var steerHeaders http.Header
 					var allowed, keepOpen bool
-					payload, steerHeaders, allowed, keepOpen = interceptTurnPayload(payload, opts.Headers)
+					payload, steerHeaders, _, allowed, keepOpen = interceptTurnPayload(payload, opts.Headers)
 					if !allowed {
 						if !keepOpen {
 							return
@@ -1041,7 +1048,11 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				metadataMu.Unlock()
 				wakeWriter()
 				if !establishing {
-					reporter = helps.NewExecutorUsageReporter(followupCtx, e, req.Model, auth)
+					reporterCtx := followupCtx
+					if current.attemptID != "" {
+						reporterCtx = cliproxyexecutor.WithAttemptID(followupCtx, current.attemptID)
+					}
+					reporter = helps.NewExecutorUsageReporter(reporterCtx, e, req.Model, auth)
 					reporter.Upstream.ObserveWebsocket(initial.wsURL)
 					reporter.SetCodexWebsocketMetadata(current.clientBody)
 					if automatic {
@@ -1133,7 +1144,11 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				ambiguous := failedID == "" && ((len(pending) > 0 && responseActive) || len(unacknowledgedSteers) > 0)
 				if len(pending) > 0 && !currentFailure && !ambiguous {
 					eventPrepared, pending = pending[0], pending[1:]
-					eventReporter = helps.NewExecutorUsageReporter(followupCtx, e, req.Model, auth)
+					eventReporterCtx := followupCtx
+					if eventPrepared.attemptID != "" {
+						eventReporterCtx = cliproxyexecutor.WithAttemptID(followupCtx, eventPrepared.attemptID)
+					}
+					eventReporter = helps.NewExecutorUsageReporter(eventReporterCtx, e, req.Model, auth)
 					eventReporter.Upstream.ObserveWebsocket(initial.wsURL)
 					eventReporter.SetCodexWebsocketMetadata(eventPrepared.clientBody)
 					sess.inheritEffort(eventReporter, eventPrepared.clientBody)
